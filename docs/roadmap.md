@@ -1,35 +1,84 @@
-# What can I use today?
+# Where Reforged is headed
 
-**v0.7.0 · Windows x64 preview**
+The goal is simple. Bring in a week’s comics, sort out the awkward matches, prepare a clean folder for a reader such as Komga and pick up a story where you left off. You should be able to take your books, metadata and reading order with you if you ever change apps.
 
-Complete means the described workflow shipped in the preview. Use a test library with copies while we validate larger collections and file operations.
+[Available today](#available-today) · [Next milestones](#next-milestones) · [Feature backlog](#feature-backlog) · [Version 1.0](#version-10)
 
-| Status | Area | What to expect |
+## Available today
+
+**Complete** means this particular workflow shipped in the Windows v0.7.0 preview. **Limited** marks a boundary worth knowing about before trying it. Use copies while testing.
+
+| Area | Complete in the preview | Current limits |
 | --- | --- | --- |
-| Complete | Library | Scan the local Inbox, browse covers or a list, search, favourite, filter and save Smart Lists. |
-| Complete | Reader | Read inside the app or in a separate window. Jump by thumbnail, bookmark, zoom and switch viewing modes. |
-| Complete | Reading progress | Keep Reading resumes partial reads. On Deck suggests the next available issue in the run. |
-| Complete | Collection Intelligence | Check a linked volume, display optional missing covers, exclude gaps and compare duplicate copies. |
-| Complete | Metadata | Match with Comic Vine, correct a match, save for later and write metadata to supported files. |
-| Complete | Organization | Preview naming rules, organize batches, convert CBR with 7-Zip, export CBZ and run Smart List automations manually. |
-| Limited | ComicRack CE migration | Import matching records from a backup. CE Smart List rules stay behind. |
-| Limited | File management | The preview uses test folders. Check original-file policies before converting. |
-| In development | Release engineering | Automated Windows builds, version checks and draft packaging. The current download remains unsigned. |
+| Library | Cover and list views, search, favourites, filters, folder watching and publisher rules | Scanning is restricted to test locations. Watching runs while the app is open. |
+| Reading | Built-in reader, separate window, thumbnail navigation, bookmarks, zoom, spreads, continuous scrolling and right-to-left mode | External reader selection is still on the wishlist. |
+| Progress | Dashboard, Keep Reading, On Deck and automatic completion | On Deck needs another available issue in the same run. |
+| Collection Intelligence | Volume checklists, missing issues, exclusions, optional faded covers and duplicate comparison with cleanup | Verified gaps need a linked Comic Vine volume. Extra covers alone cannot identify a printing. |
+| Metadata | Comic Vine matching, manual review, remembered volumes, saved issues, review history and metadata writing | Online matching needs your own key. Saving a match and writing to a file are separate steps. |
+| Smart Lists | Saved rules, live results and manually launched automations | One group of up to 32 rules. |
+| File tools | Quick Organize, naming templates, verified CBR conversion and CBZ export | CBR needs 7-Zip. Review the original-file setting before conversion. |
+| Recovery | Recycle Bin for comics and Smart Lists, restore and configurable retention | Permanent deletion and expired copies need an independent backup. |
+| Appearance | Themes, custom accents, light, dark, system and hybrid modes, cover size and spacing | More work remains on accessibility and mixed display scaling. |
+| ComicRack CE | Preview a backup and import matching records | Experimental. CE Smart List logic and plugins do not carry over. |
 
-## Next up
+## Next milestones
 
-**Before v0.8.0** — validate automated builds, portable ZIPs and checksums. Publishing a release stays a manual choice.
+### In development · Release engineering
 
-**v0.8.0 target · AI-assisted metadata** — explore optional suggestions for difficult matches. The proposed design lets you see what would be shared, opt in and review suggestions before catalogue edits. Compare accuracy, time and cost against ordinary matching first. No provider is selected.
+Automate Windows tests, product version checks, portable ZIPs, matching dependency sources and SHA-256 checksums. Keep publication manual. Preview builds are unsigned.
 
-**v1.0 · Installation and updates** — begin this work only after the core feature set is complete.
+### v0.8.0 target · AI-assisted metadata
 
-- Install and uninstall through Windows. Keep comics, the catalogue, settings and reading progress by default.
-- Offer a path from the portable preview that preserves existing data.
-- Let readers review available updates and choose when to install. Check downloads before applying them and plan for recovery if an upgrade fails.
+When the ordinary scraper can’t settle a match, could a second opinion save time without adding more corrections?
 
-The update mechanism is still open. Until then, use the portable ZIP and [back up before upgrading](first-run.md#back-up-or-update).
+- Start with an isolated comparison against hand-checked matches. Show suggestions without changing the catalogue or files. Verify candidates with Comic Vine.
+- Evaluate local and cloud providers. Keep AI off by default. Preview the fields being shared, ask separately about cover images and exclude file paths and reading history.
+- Set spending limits. Compare correct and false matches, review workload, response time, computer resources, Comic Vine requests and cost per 1,000 books.
 
-**Under consideration** — simpler multi-filter selection.
+This is a trial. Provider support depends on the results.
 
-[Suggest an improvement](https://github.com/nokevah/ComicRack-Reforged/issues/new?template=idea.yml)
+## Feature backlog
+
+These are previously discussed goals with **no assigned release**. Some extend features you can already use. They are not all prerequisites for v1.0.
+
+### Follow a story across series
+
+- Create manual reading lists and import or export ordered CBL files. Keep missing entries visible and preserve your place when you temporarily sort by title.
+- Improve ordering for issue zero, negative and fractional numbers, annuals, renumbered runs, variants and collected editions. Separate missing data from confirmed gaps.
+- Choose the built-in reader, Windows default, CDisplayEx, YACReader or a custom program by format. Offer a one-time **Open With** choice. Opening another reader should never mark a book finished.
+
+### Build smarter lists and filters
+
+- Make multi-filter selection easier with a searchable drawer, visible active filters, live counts and individual removal. Keep the final layout open for testing.
+- Add nested groups, custom fields, examples and an explanation of why a particular book did or didn’t match. Remember sorting and layout per list.
+- Import and export reusable rules. Preview CE list translations and flag unsupported conditions before applying anything.
+
+### Fix metadata without losing your edits
+
+- Clear selected fields in bulk, protect hand edits, unlink a provider, rematch and undo. Compare catalogue and embedded ComicInfo.xml values before writing. Track pending writes and preserve unfamiliar XML fields.
+- Preview which remaining issues would use a confirmed volume, check each number individually and send exceptions back to review.
+- Improve offline review of earlier candidates, keyboard navigation and explanations for skipped matches. Show provider budgets, wait reasons and retry times across jobs. Map legacy scraper preferences to readable settings.
+
+### Prepare a batch for your library
+
+- Extend fast, lossless CBZ export with restartable batches, bounded memory and verification of original page bytes, ordering and metadata. Measure the whole job, including verification, before claiming a speed advantage.
+- Preview cross-drive moves and bulk relinking when a folder changes. Distinguish an unavailable drive from deleted books.
+- Explore optional WebP copies with a quality preview, cover and page extraction, spread handling and PDF-to-CBZ conversion. PDF output and CB7 writing are lower priorities.
+
+### Recover from interruptions
+
+- Offer **Minimize to Tray**, **Pause and Exit** or **Cancel** when closing during a job. Resume at a safe point and preserve provider cooldowns.
+- Extend recovery to folders, reading lists, profiles and rules. Add bulk restore, conflict handling, immediate undo, edit history and locks for important items.
+- Preserve the original catalogue on load errors. Test with unavailable folders and synthetic libraries of 10,000 and 65,000 books. These are test targets, not measured capacity.
+
+### Customize and extend Reforged
+
+- Explore a guided visual editor for conditions and actions with previews, affected counts and per-book explanations. Share recipes as versioned JSON.
+- Investigate Data Manager and Library Organizer profile migration. Inspect legacy scripts without executing them and explain what needs manual mapping. Full legacy plugin compatibility is not promised.
+- Improve keyboard access, compact layouts and transitions between Library, Browse and Manage. Check dialogs at multiple display scales and across monitors.
+
+## Version 1.0
+
+**After the core features are complete**, build a Windows installer, uninstaller and update system. The goal is to move from the portable preview without losing comics, catalogue records, settings or reading progress. Keep library data by default on uninstall. Let readers decide when to update and recover from an interrupted upgrade.
+
+Until then, [back up before changing builds](library-care.md#back-up-or-update). A hosted library, server automation and dedicated device apps remain outside the desktop milestone.

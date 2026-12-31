@@ -1,47 +1,40 @@
-[Home](../README.md)　/　**01　Getting started**　/　[Reading →](reading.md)
+# Open your first comic
 
-# Your first five minutes
+Pick a comic you’ve been meaning to read. If you have the next issue, grab that one too. By the end of this guide you’ll have a small shelf, a saved place in the story and a way to find the next book.
 
-Use a few copies of comics you know well. Two consecutive issues and an extra copy of one make a useful first collection.
+You can do all of this offline. Start with **copies** of your comics so you can try the library tools without touching your originals.
 
-## Get the preview
+## 1. Give Reforged a home
 
-[Download the Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip) from the [v0.7.0 preview](https://github.com/nokevah/ComicRack-Reforged/releases/tag/v0.7.0). The preview is unsigned. The separate dependency archive is for developers.
+[Download ComicRack Reforged for Windows x64](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip)
 
-1. Extract the complete Windows x64 preview to a writable local folder. Keep that folder in place so the catalogue can find your books.
-2. Open **reforged.exe**. Reforged creates **ReforgedData** beside the app.
-3. Customize setup. For CBR conversion choose **Keep Alongside CBZ**. The recommended v0.7.0 setting, **Delete Original**, permanently deletes the original after successful conversion. You can revisit these choices in **Settings → Re-run Setup**.
+The v0.7.0 preview is unsigned and runs straight from a folder. [Verify the ZIP](signing.md) before opening it. In **Downloads**, right-click the Windows ZIP, choose **Extract All…** and pick somewhere you’ll keep it, such as **Documents → ComicRack Reforged**. Open the extracted folder and double-click **reforged.exe**.
 
-CBZ support is built in. To read or convert CBR files, install [7-Zip](https://www.7-zip.org/) at `C:\Program Files\7-Zip\7z.exe`. Start with CBZ if you want to try the reader first.
+On the welcome screen, leave **Import Folder** pointing to **Inbox**. Choose **Keep Alongside CBZ**, then **Save Preferences**. That’s all you need for now.
 
-## Add your first comics
+> **Why change that one setting?** If you later convert a CBR to CBZ, you’ll keep both copies. The v0.7.0 default permanently deletes the CBR after a successful conversion. Scanning and reading never require conversion.
 
-1. Copy a few comics into **ReforgedData → Inbox**. Leave your originals in their existing location.
-2. Select **Manage → Import Folder** and choose this Inbox or one of its subfolders.
-3. Choose **Scan Import Folder**, then open **Library → All Comics**.
-4. Double-click a cover. Choose **Read** to open the reader or **Series** to explore the run.
+## 2. Add your first comics
 
-> [!TIP]
-> **Nothing appeared?** Check the active import folder and publisher rules. Try a local CBZ directly inside Inbox. The preview restricts scanning to its test folders and skips linked folders. Avoid network shares and shortcuts.
+Return to the folder where you opened Reforged. There’s a new folder beside the app called **ReforgedData**. Open it, then open **Inbox** and paste copies of your CBZ files there.
 
-## Bring a backup from ComicRack CE
+Back in Reforged, click **Scan Import Folder** in the left sidebar. Open **All Comics**. You should see a cover for each issue you added.
 
-This optional importer is experimental. It has been tested with synthetic backups. Scan the test comics first, close Reforged and back up the complete ReforgedData folder.
+**An empty shelf?** Open **Manage → Import Folder** and compare the displayed path with the folder you just used. Choose **Inbox** if needed and scan again. **Refresh** reloads the catalogue. **Scan Import Folder** looks for new files.
 
-- Open **Settings → Re-run Setup → Import from CE**. Use the folder link to locate **ReforgedData → Migration**.
-- Put one **copy** of ComicDb.xml there, or a ComicDb.zip with ComicDb.xml at its root. Use UTF-8 XML up to 256 MiB.
-- Choose **Check backup**. Review the unmatched examples before selecting **Import records**. Cancel if the matches look wrong.
+**Only have CBRs?** Install [7-Zip](https://www.7-zip.org/) in its usual Windows location, `C:\Program Files\7-Zip\7z.exe`. Once it’s there, you can read CBRs directly.
 
-The importer looks for unique filenames and compatible issue details. It fills gaps in the catalogue and can bring over completed reading status. It does not open the comic paths inside the backup or reproduce CE Smart List rules.
+## 3. Lose your place on purpose
 
-## Back up or update
+Double-click a cover to see **Issue Details**, then choose **Read**. Stay in the same window or give the comic a window of its own. You can remember that choice for next time.
 
-Close Reforged first. Copy the whole **ReforgedData** folder, including the catalogue, Inbox and RecycleBin. Keep this backup separate from the installation. When updating, preserve the folder and original paths. A second installation in a different folder gets a separate test library.
+Open **Pages** and pick a thumbnail halfway through the story. Press **Esc** to return to the library, then open **Keep Reading**. Your comic should be waiting there. Open it again and you’ll land on the page you picked.
 
-## Remove the portable app
+Reach the last page and the book leaves Keep Reading. If you added the next numbered issue of the same volume, look under **On Deck**. It’s an easy way to carry on without hunting through the library.
 
-1. Close Reforged and its reader. Back up **ReforgedData** outside the app folder. Check the Inbox, organized files and Recycle Bin for comics you still need.
-2. Remove the extracted app files and any shortcut you created. A matching desktop shortcut can use a themed icon from the **DesktopIcons** folder. Only remove the whole app folder after checking its contents and backup.
-3. If you saved a key and no other Reforged copy needs it, open **Credential Manager → Windows Credentials → Generic Credentials** and remove **ComicRackReforged/ComicVine**. Separately installed 7-Zip can stay.
+## Where next?
 
-[Next · Read a comic →](reading.md)
+- **I want to read a two-page spread.** Press **D** in the reader. [See the other shortcuts](reading.md#reader-shortcuts).
+- **I think I’m missing an issue.** Open the **Series** tab beside Overview. [Check a run](collection.md).
+- **I’m moving over from ComicRack CE.** [Bring in a backup](library-care.md#bring-a-backup-from-comicrack-ce) after your first scan.
+- **I want to try a new build.** [Back up, update or remove the portable app](library-care.md#back-up-or-update).

@@ -23,13 +23,24 @@ You finished #3 last week. Now you have two copies of #4, a folder of new arriva
 
 ## Getting started
 
-1. [Download the Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip). This preview is unsigned. [Check its SHA-256](docs/signing.md) and extract it to a writable folder.
-2. Run **reforged.exe** and customize setup. Before converting CBR files, choose **Keep Alongside CBZ**. The recommended v0.7.0 conversion setting permanently deletes the original after successful conversion. No API key is needed to read local files.
-3. Copy two consecutive CBZ issues into **ReforgedData → Inbox** beside the app. Choose that folder under **Manage → Import Folder**.
-4. Select **Scan Import Folder → Library → All Comics**. Double-click a cover and choose **Read**.
-5. Stop halfway, return to **Keep Reading**, then finish the book. Check **On Deck** for the next issue in the same volume.
+Have two consecutive issues handy? Copy them into Reforged and you can try the reader, **Keep Reading** and **On Deck** in one sitting. Two CBZ files are ideal. No account or API key required.
 
-Coming from ComicRack CE? [Import records from a backup](docs/first-run.md#bring-a-backup-from-comicrack-ce) after your first scan.
+**1 · Choose a home for your comics**
+
+[Download the Windows ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip) and [verify the unsigned download](docs/signing.md). Right-click the ZIP, choose **Extract All…** and pick a folder you’ll keep. Open **reforged.exe**. This portable preview keeps your library beside the app.
+
+**2 · Make your first shelf**
+
+On the welcome screen choose **Keep Alongside CBZ**, then **Save Preferences**. Open the new **ReforgedData → Inbox** folder in File Explorer and paste copies of your books. Back in Reforged, click **Scan Import Folder** in the sidebar, then **All Comics**.
+
+**3 · Start reading**
+
+Double-click the first cover and choose **Read**. Jump a few pages ahead, then press **Esc**. Your book is now in **Keep Reading**. Finish the issue and look for the next one under **On Deck**.
+
+> [!IMPORTANT]
+> **Reading a CBR?** You can open it directly with [7-Zip installed](docs/first-run.md). If you choose to convert it, the v0.7.0 default deletes the original after verification. **Keep Alongside CBZ** preserves both files.
+
+[Walk through your first read](docs/first-run.md)　·　[Bring over a ComicRack CE backup](docs/library-care.md#bring-a-backup-from-comicrack-ce)　·　[Back up or update](docs/library-care.md#back-up-or-update)
 
 ## What's ready?
 
@@ -40,7 +51,7 @@ Coming from ComicRack CE? [Import records from a backup](docs/first-run.md#bring
 | **In development** | Automated Windows builds, checksums and release drafts |
 | **v0.8.0 target** | Optional AI-assisted metadata suggestions with a review step |
 | **v1.0 · After feature completion** | Windows installer, uninstaller and update system |
-| **Exploring** | Easier multi-filter selection |
+| **Backlog** | Reading orders, external readers, advanced filters, CE rule migration, batch recovery and export presets |
 
 [Full roadmap and current limits →](docs/roadmap.md)
 
@@ -56,12 +67,12 @@ Open any comic and choose **Series** beside **Overview**. Check its Comic Vine v
 
 | I want to… | Start with |
 | --- | --- |
-| Read without setting up an online account | [Add a few books](docs/first-run.md#add-your-first-comics) |
+| Read without setting up an online account | [Add a few books](docs/first-run.md#2-add-your-first-comics) |
 | Resume yesterday’s comic or find the next one | [Keep Reading and On Deck](docs/reading.md) |
 | Compare two copies and keep the right one | [Review duplicates](docs/collection.md#review-duplicates) |
 | Fix a match or wait for a new issue | [Manual matching](docs/organize.md#match-a-comic) |
 | Give a weekly batch consistent filenames | [Quick Organize](docs/organize.md#organize-a-batch) |
-| Bring over a ComicRack CE backup | [Preview a CE import](docs/first-run.md#bring-a-backup-from-comicrack-ce) |
+| Bring over a ComicRack CE backup | [Preview a CE import](docs/library-care.md#bring-a-backup-from-comicrack-ce) |
 | Recover a removed comic | [Restore from the Recycle Bin](docs/collection.md#restore-a-comic) |
 
 ## Help shape the preview
