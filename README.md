@@ -29,7 +29,7 @@ You finished #3 last week. Now you have two copies of #4, a folder of new arriva
 4. Select **Scan Import Folder → Library → All Comics**. Double-click a cover and choose **Read**.
 5. Stop halfway, return to **Keep Reading**, then finish the book. Check **On Deck** for the next issue in the same volume.
 
-Coming from ComicRack CE? [Import records from a backup](docs/first-run.md) after your first scan.
+Coming from ComicRack CE? [Import records from a backup](docs/first-run.md#bring-a-backup-from-comicrack-ce) after your first scan.
 
 ## What's ready?
 

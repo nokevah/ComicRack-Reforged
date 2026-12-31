@@ -2,7 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ page.title | default: site.title | escape }} · Collector’s guide</title>
+{% assign heading = content | split: '<h1' | last | split: '</h1>' | first | split: '>' | last %}
+<title>{{ heading | strip_html }} · ComicRack Reforged</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f5f9;color:#162139;font:17px/1.6 system-ui,sans-serif}
 header{background:#111a2f;color:white;border-bottom:4px solid #fc615c}
@@ -17,7 +18,7 @@ h1,h2{letter-spacing:-.04em;line-height:1.15}h1{font-size:clamp(29px,4vw,43px)}h
 a{color:#a42136;text-underline-offset:3px}th,td{text-align:left;padding:10px;border-bottom:1px solid #dae0ed;vertical-align:top}th{background:#edf2fa}
 table{border-collapse:collapse;width:100%;font-size:.93em}blockquote{background:#fff4eb;border-left:4px solid #e05549;margin:20px 0;padding:1px 18px}pre{overflow:auto;background:#111a2f;color:white;padding:16px;border-radius:8px}
 li+li{margin-top:.5em}nav small{display:block;margin:8px 12px;letter-spacing:.13em;color:#58647a}
-@media(max-width:760px){main{display:block;padding-top:12px}nav{position:static;display:flex;overflow:auto;margin-bottom:15px}nav a{white-space:nowrap}nav small{display:none}table{display:block;overflow:auto}header div{font-size:14px}}
+@media(max-width:760px){main{display:block;padding-top:12px}nav{position:static;display:flex;flex-wrap:wrap;margin-bottom:15px}nav a{font-size:14px;padding:6px 9px}nav a{white-space:nowrap}nav small{display:none}table{display:block;overflow:auto}header div{font-size:14px}}
 </style>
 <header><div><strong>ComicRack <span>Reforged</span></strong><a href="https://github.com/nokevah/ComicRack-Reforged">GitHub ↗</a></div></header>
 <main><nav aria-label="Guide"><small>COLLECTOR’S GUIDE</small>
