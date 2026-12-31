@@ -6,7 +6,7 @@ Use a few copies of comics you know well. Two consecutive issues and an extra co
 
 ## Get the preview
 
-This project is in testing. Check the [releases page](https://github.com/nokevah/ComicRack-Reforged/releases) for published builds. If it is empty, there is no public download yet.
+[Download the Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip) from the [v0.7.0 preview](https://github.com/nokevah/ComicRack-Reforged/releases/tag/v0.7.0). The preview is unsigned. The separate dependency archive is for developers.
 
 1. Extract the complete Windows x64 preview to a writable local folder. Keep that folder in place so the catalogue can find your books.
 2. Open **reforged.exe**. Reforged creates **ReforgedData** beside the app.
