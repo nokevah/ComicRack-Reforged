@@ -51,6 +51,7 @@ Double-click the first cover and choose **Read**. Jump a few pages ahead, then p
 | **In development** | Automated Windows builds, checksums and release drafts |
 | **v0.8.0 target** | Optional AI-assisted metadata suggestions with a review step |
 | **v1.0 · After feature completion** | Windows installer, uninstaller and update system |
+| **v1.0 feasibility study** | Explore a macOS port first, followed by Linux. Windows x64 is the only current build. |
 | **Backlog** | Reading orders, external readers, advanced filters, CE rule migration, batch recovery and export presets |
 
 [Full roadmap and current limits →](docs/roadmap.md)

@@ -81,4 +81,15 @@ These are previously discussed goals with **no assigned release**. Some extend f
 
 **After the core features are complete**, build a Windows installer, uninstaller and update system. The goal is to move from the portable preview without losing comics, catalogue records, settings or reading progress. Keep library data by default on uninstall. Let readers decide when to update and recover from an interrupted upgrade.
 
+### Desktop ports · macOS first, then Linux
+
+During v1.0 planning, explore whether Reforged can offer the same library and reader on other desktops. **Windows x64 is the only downloadable build today.** These are feasibility studies. Neither port has a release date.
+
+1. **macOS.** Start with a small working library on a Mac. Scan a folder, open a CBZ, read in a separate window and confirm the same page reopens after a restart. Check keyboard shortcuts, trackpad navigation, high-resolution screens and Trash recovery.
+2. **Linux.** Use what we learn from the Mac prototype to repeat the same reading and recovery tests on Linux. Check desktop integration, file permissions, case-sensitive paths and packaging options.
+
+Before either port ships, verify that the same collection keeps its metadata, reading order and progress when moved. Test CBR support and secure storage for optional Comic Vine credentials on each platform.
+
+## Using the preview
+
 Until then, [back up before changing builds](library-care.md#back-up-or-update). A hosted library, server automation and dedicated device apps remain outside the desktop milestone.
