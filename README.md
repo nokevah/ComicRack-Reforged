@@ -9,6 +9,40 @@ A Windows desktop app for people who collect and read comics. Browse local CBZ a
 > [!IMPORTANT]
 > **v0.7.0 is a test library preview for Windows x64.** Start with copies of a few comics. Conversion, metadata writing and cleanup can change files. Keep your originals and backups elsewhere.
 
+**[Browse the illustrated guide](https://nokevah.github.io/ComicRack-Reforged/)**　·　[Feature status & roadmap](docs/roadmap.md)　·　[Code signing policy](docs/signing.md)　·　[Privacy](docs/privacy.md)
+
+## Built for the time between issues
+
+You finished #3 last week. Now you have two copies of #4, a folder of new arrivals and no idea whether you ever picked up #5. Reforged keeps the reader, your collection and the tools to sort it out together.
+
+**Designed for speed.** Reforged is a native Rust desktop app with a local SQLite catalogue. It can scan files in parallel, reuse cached cover art and browse your indexed collection without waiting for a metadata service. The first scan does more work than a return visit. Archive size, disk speed and online requests all affect timings.
+
+- **Read your way.** Open a separate reader window or stay in the library. Jump by thumbnail, bookmark a page, read right to left or switch between spreads and continuous scrolling.
+- **Follow a run.** Keep Reading remembers partial issues. Finish one and On Deck suggests the next available number. A series checklist helps you find the gaps.
+- **Tame a weekly haul.** Compare duplicates, review Comic Vine matches, write metadata, convert CBR files with 7-Zip and preview folder and filename patterns. Save recurring selections as Smart Lists.
+
+## Getting started
+
+1. [Download the Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip). This preview is unsigned. [Check its SHA-256](docs/signing.md) and extract it to a writable folder.
+2. Run **reforged.exe** and choose the recommended setup. No API key is needed to read local files.
+3. Copy two consecutive CBZ issues into **ReforgedData → Inbox** beside the app. Choose that folder under **Manage → Import Folder**.
+4. Select **Scan Import Folder → Library → All Comics**. Double-click a cover and choose **Read**.
+5. Stop halfway, return to **Keep Reading**, then finish the book. Check **On Deck** for the next issue in the same volume.
+
+Coming from ComicRack CE? [Import records from a backup](docs/first-run.md) after your first scan.
+
+## What's ready?
+
+| Stage | Features |
+| --- | --- |
+| **Complete in v0.7.0** | Local browsing, reader, progress tracking, series checklists, duplicate review, matching and organization |
+| **Limited preview** | Test folders and partial CE migration. Keep independent backups. |
+| **In development** | Automated Windows releases and verified code signing |
+| **v0.8.0 target** | Optional AI-assisted metadata suggestions with a review step |
+| **Exploring** | Easier multi-filter selection, installer and automatic updates |
+
+[Full roadmap and current limits →](docs/roadmap.md)
+
 ## Which issue am I missing?
 
 ![Illustration of an example Apogee run with four owned issues and a faded fifth cover](docs/art/series.svg)

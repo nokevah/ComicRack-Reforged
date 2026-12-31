@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ page.title | default: site.title | escape }} · Collector’s guide</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f9;color:#162139;font:17px/1.6 system-ui,sans-serif}
+header{background:#111a2f;color:white;border-bottom:4px solid #fc615c}
+header div,main{max-width:1180px;margin:auto;padding:20px 4%;display:flex;align-items:center;gap:22px}
+header strong{font-size:1.25rem;letter-spacing:-.05em}header span{color:#ff8681}header a{color:white;margin-left:auto}
+main{align-items:start;gap:4%;padding-top:36px}nav{flex:0 0 205px;position:sticky;top:24px}
+nav a{display:block;color:inherit;text-decoration:none;padding:7px 12px;border-radius:6px;font-size:15px;font-weight:600}
+nav a:hover,nav a[aria-current]{background:#192947;color:white}
+article{min-width:0;flex:1;background:white;padding:clamp(18px,4vw,48px);border:1px solid #dfe3ed;border-radius:18px;overflow-wrap:anywhere}
+article>:first-child{margin-top:0}article img{max-width:100%;height:auto}
+h1,h2{letter-spacing:-.04em;line-height:1.15}h1{font-size:clamp(29px,4vw,43px)}h2{margin-top:1.4em}
+a{color:#a42136;text-underline-offset:3px}th,td{text-align:left;padding:10px;border-bottom:1px solid #dae0ed;vertical-align:top}th{background:#edf2fa}
+table{border-collapse:collapse;width:100%;font-size:.93em}blockquote{background:#fff4eb;border-left:4px solid #e05549;margin:20px 0;padding:1px 18px}pre{overflow:auto;background:#111a2f;color:white;padding:16px;border-radius:8px}
+li+li{margin-top:.5em}nav small{display:block;margin:8px 12px;letter-spacing:.13em;color:#58647a}
+@media(max-width:760px){main{display:block;padding-top:12px}nav{position:static;display:flex;overflow:auto;margin-bottom:15px}nav a{white-space:nowrap}nav small{display:none}table{display:block;overflow:auto}header div{font-size:14px}}
+</style>
+<header><div><strong>ComicRack <span>Reforged</span></strong><a href="https://github.com/nokevah/ComicRack-Reforged">GitHub ↗</a></div></header>
+<main><nav aria-label="Guide"><small>COLLECTOR’S GUIDE</small>
+{% assign chapters = "index|Home,first-run|Getting started,reading|Reader controls,collection|Series & duplicates,organize|Metadata & files,roadmap|Status & roadmap,signing|Code signing policy,privacy|Privacy,building|Build from source" | split: "," %}
+{% for item in chapters %}{% assign pair = item | split: "|" %}{% assign file = pair.first | append: ".md" %}
+<a href="{{ site.baseurl }}/{{ pair.first }}.html" {% if page.name == file %}aria-current="page"{% endif %}>{{ pair.last }}</a>
+{% endfor %}</nav>
+<article>{{ content | replace: '../README.md', 'index.html' | replace: '../README.html', 'index.html' | replace: '.md"', '.html"' | replace: '.md#', '.html#' | replace: '[!TIP]', 'Tip' | replace: '[!CAUTION]', 'Caution' | replace: '[!WARNING]', 'Warning' }}</article></main>
+</html>
