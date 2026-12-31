@@ -40,3 +40,69 @@ jobs:
           path: |
             target/release/reforged.exe
             target/release/reforged-cli.exe
+      - name: Check source package and trial ZIP
+        shell: pwsh
+        run: |
+          python tools/package.py dependencies
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/package.py package target/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: crate-sources
+          path: dist/*-dependencies.zip
+          if-no-files-found: error
+  sign:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ENABLED == 'true'
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signing-result
+          path: signed/*.exe
+          if-no-files-found: error
+  draft:
+    needs: sign
+    runs-on: windows-2025
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signing-result
+          path: signed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: crate-sources
+          path: dist
+      - name: Validate both signatures and package
+        shell: pwsh
+        run: |
+          ./tools/verify.ps1 signed -Signed
+          python tools/package.py package signed
+      - name: Draft for maintainer review
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem dist -File).FullName
+          gh release create $env:GITHUB_REF_NAME @files --verify-tag --draft --prerelease --title "ComicRack Reforged $env:GITHUB_REF_NAME" --notes "[Code signing policy](https://nokevah.github.io/ComicRack-Reforged/signing.html) · [Privacy policy](https://nokevah.github.io/ComicRack-Reforged/privacy.html) · [Getting started](https://nokevah.github.io/ComicRack-Reforged/first-run.html)"
