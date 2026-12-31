@@ -39,7 +39,8 @@ Coming from ComicRack CE? [Import records from a backup](docs/first-run.md#bring
 | **Limited preview** | Test folders and partial CE migration. Keep independent backups. |
 | **In development** | Automated Windows builds, checksums and release drafts |
 | **v0.8.0 target** | Optional AI-assisted metadata suggestions with a review step |
-| **Exploring** | Easier multi-filter selection, portable updates |
+| **v1.0 · After feature completion** | Windows installer, uninstaller and update system |
+| **Exploring** | Easier multi-filter selection |
 
 [Full roadmap and current limits →](docs/roadmap.md)
 

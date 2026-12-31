@@ -22,6 +22,14 @@ Complete means the described workflow shipped in the preview. Use a test library
 
 **v0.8.0 target · AI-assisted metadata** — explore optional suggestions for difficult matches. The proposed design lets you see what would be shared, opt in and review suggestions before catalogue edits. Compare accuracy, time and cost against ordinary matching first. No provider is selected.
 
-**Under consideration** — simpler multi-filter selection, other ways to update the portable app. These ideas have no committed release date.
+**v1.0 · Installation and updates** — begin this work only after the core feature set is complete.
+
+- Install and uninstall through Windows. Keep comics, the catalogue, settings and reading progress by default.
+- Offer a path from the portable preview that preserves existing data.
+- Let readers review available updates and choose when to install. Check downloads before applying them and plan for recovery if an upgrade fails.
+
+The update mechanism is still open. Until then, use the portable ZIP and [back up before upgrading](first-run.md#back-up-or-update).
+
+**Under consideration** — simpler multi-filter selection.
 
 [Suggest an improvement](https://github.com/nokevah/ComicRack-Reforged/issues/new?template=idea.yml)
