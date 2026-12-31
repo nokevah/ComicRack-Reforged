@@ -22,7 +22,7 @@ li+li{margin-top:.5em}nav small{display:block;margin:8px 12px;letter-spacing:.13
 </style>
 <header><div><strong>ComicRack <span>Reforged</span></strong><a href="https://github.com/nokevah/ComicRack-Reforged">GitHub ↗</a></div></header>
 <main><nav aria-label="Guide"><small>COLLECTOR’S GUIDE</small>
-{% assign chapters = "index|Home,first-run|Getting started,reading|Reader controls,collection|Series & duplicates,organize|Metadata & files,roadmap|Status & roadmap,signing|Code signing policy,privacy|Privacy,building|Build from source" | split: "," %}
+{% assign chapters = "index|Home,first-run|Getting started,reading|Reader controls,collection|Series & duplicates,organize|Metadata & files,roadmap|Status & roadmap,signing|Verify downloads,privacy|Privacy,building|Build from source" | split: "," %}
 {% for item in chapters %}{% assign pair = item | split: "|" %}{% assign file = pair.first | append: ".md" %}
 <a href="{{ site.baseurl }}/{{ pair.first }}.html" {% if page.name == file %}aria-current="page"{% endif %}>{{ pair.last }}</a>
 {% endfor %}</nav>

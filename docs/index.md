@@ -18,6 +18,6 @@ Start with copies of two consecutive issues. You can read them offline, try the 
 
 ## Before you download
 
-The v0.7.0 preview is unsigned. [Check your download and read our code signing policy](signing.md). Local reading needs no account. [See what optional matching shares](privacy.md).
+The v0.7.0 preview is unsigned. [Verify your download](signing.md). Local reading needs no account. [See what optional matching shares](privacy.md).
 
 [Credits and inspiration](https://github.com/nokevah/ComicRack-Reforged/blob/main/ACKNOWLEDGEMENTS.md)

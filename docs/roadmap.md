@@ -14,14 +14,14 @@ Complete means the described workflow shipped in the preview. Use a test library
 | Complete | Organization | Preview naming rules, organize batches, convert CBR with 7-Zip, export CBZ and run Smart List automations manually. |
 | Limited | ComicRack CE migration | Import matching records from a backup. CE Smart List rules stay behind. |
 | Limited | File management | The preview uses test folders. Check original-file policies before converting. |
-| In development | Release engineering | Automated Windows builds, version checks and signing integration. The current download remains unsigned. |
+| In development | Release engineering | Automated Windows builds, version checks and draft packaging. The current download remains unsigned. |
 
 ## Next up
 
-**Before v0.8.0** — validate the Windows workflow, pursue SignPath approval and test an approved, timestamped release. Keep the portable ZIP available.
+**Before v0.8.0** — validate automated builds, portable ZIPs and checksums. Publishing a release stays a manual choice.
 
 **v0.8.0 target · AI-assisted metadata** — explore optional suggestions for difficult matches. The proposed design lets you see what would be shared, opt in and review suggestions before catalogue edits. Compare accuracy, time and cost against ordinary matching first. No provider is selected.
 
-**Under consideration** — simpler multi-filter selection, a signed installer and automatic updates. These ideas have no committed release date.
+**Under consideration** — simpler multi-filter selection, other ways to update the portable app. These ideas have no committed release date.
 
 [Suggest an improvement](https://github.com/nokevah/ComicRack-Reforged/issues/new?template=idea.yml)

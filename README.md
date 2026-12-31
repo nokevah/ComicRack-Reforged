@@ -9,7 +9,7 @@ A Windows desktop app for people who collect and read comics. Browse local CBZ a
 > [!IMPORTANT]
 > **v0.7.0 is a test library preview for Windows x64.** Start with copies of a few comics. Conversion, metadata writing and cleanup can change files. Keep your originals and backups elsewhere.
 
-**[Browse the illustrated guide](https://nokevah.github.io/ComicRack-Reforged/)**　·　[Feature status & roadmap](docs/roadmap.md)　·　[Code signing policy](docs/signing.md)　·　[Privacy](docs/privacy.md)
+**[Browse the illustrated guide](https://nokevah.github.io/ComicRack-Reforged/)**　·　[Feature status & roadmap](docs/roadmap.md)　·　[Verify downloads](docs/signing.md)　·　[Privacy](docs/privacy.md)
 
 ## Built for the time between issues
 
@@ -24,7 +24,7 @@ You finished #3 last week. Now you have two copies of #4, a folder of new arriva
 ## Getting started
 
 1. [Download the Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip). This preview is unsigned. [Check its SHA-256](docs/signing.md) and extract it to a writable folder.
-2. Run **reforged.exe** and choose the recommended setup. No API key is needed to read local files.
+2. Run **reforged.exe** and customize setup. Before converting CBR files, choose **Keep Alongside CBZ**. The recommended v0.7.0 conversion setting permanently deletes the original after successful conversion. No API key is needed to read local files.
 3. Copy two consecutive CBZ issues into **ReforgedData → Inbox** beside the app. Choose that folder under **Manage → Import Folder**.
 4. Select **Scan Import Folder → Library → All Comics**. Double-click a cover and choose **Read**.
 5. Stop halfway, return to **Keep Reading**, then finish the book. Check **On Deck** for the next issue in the same volume.
@@ -37,9 +37,9 @@ Coming from ComicRack CE? [Import records from a backup](docs/first-run.md#bring
 | --- | --- |
 | **Complete in v0.7.0** | Local browsing, reader, progress tracking, series checklists, duplicate review, matching and organization |
 | **Limited preview** | Test folders and partial CE migration. Keep independent backups. |
-| **In development** | Automated Windows releases and verified code signing |
+| **In development** | Automated Windows builds, checksums and release drafts |
 | **v0.8.0 target** | Optional AI-assisted metadata suggestions with a review step |
-| **Exploring** | Easier multi-filter selection, installer and automatic updates |
+| **Exploring** | Easier multi-filter selection, portable updates |
 
 [Full roadmap and current limits →](docs/roadmap.md)
 
