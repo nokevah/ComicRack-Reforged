@@ -23,9 +23,30 @@ The goal is simple. Bring in a week’s comics, sort out the awkward matches, pr
 
 ## Next milestones
 
-### In development · Release engineering
+### v0.7.1 · Library Foundations — in development
 
-Automate Windows tests, product version checks, portable ZIPs, matching dependency sources and SHA-256 checksums. Keep publication manual. Preview builds are unsigned.
+Keep a permanent collection separate from weekly imports. Start by making scans independent across locations and loading covers only as needed. Then add location management, offline handling, relinking and network storage validation. Until those checks pass, keep using test copies.
+
+| Target | Focus | What has to work |
+| --- | --- | --- |
+| v0.7.1 | Library Foundations | Multiple persistent locations, incremental scanning, bounded cover loading, disconnected drives and safe relinking |
+| v0.7.2 | Smart Lists & Advanced Filters | Nested and negated rules, custom fields, Virtual Tags, filter drawer, saved views and explanations |
+| v0.7.3 | Metadata Management | Bulk edits, provider corrections, conflict review and pending write tracking |
+| v0.7.4 | File Management | Independent moves, renaming, copying, cross-drive transfers and reusable organization profiles |
+| v0.7.5 | Recovery & Background Jobs | Backups, granular restore, job queue, tray controls and safe resume |
+| v0.7.6 | Reading Lists | Manual collections, ordered CBL round trips, missing entries and reading position |
+| v0.7.7 | Automation | Visual workflows, reusable recipes and compatibility checks for existing tools |
+| v0.7.8 | Scale & Performance | Repeatable 10,000 and 65,000 book tests, including slow and unavailable storage |
+| v0.7.9 | ComicRack CE Migration | Reconcile a copied catalogue only after its destination features work. Verify totals, metadata, lists, reading state and rollback. |
+| v0.8.0 | AI-assisted metadata | Evaluate optional suggestions against known matches after the library milestones |
+| v0.9.0 | Feature freeze | Verify CE parity, accessibility, performance and recovery in real workflows |
+| v1.0 | General release | After feature completion, deliver Windows installation, removal and updates. Explore macOS, then Linux. |
+
+### What counts as complete?
+
+**ComicRack Community Edition functionality is the minimum for a complete replacement.** The [CE parity checklist](parity.md) tracks what still needs evidence. A feature appearing in the preview does not establish parity. Dates and milestone boundaries can change as gaps surface.
+
+Windows tests, version checks, portable builds, dependency sources and checksums are automated. Publication remains manual. Preview builds are unsigned.
 
 ### v0.8.0 target · AI-assisted metadata
 
@@ -39,7 +60,7 @@ This is a trial. Provider support depends on the results.
 
 ## Feature backlog
 
-These are previously discussed goals with **no assigned release**. Some extend features you can already use. They are not all prerequisites for v1.0.
+The table above assigns the main work to milestones. The details below include enhancements and investigations. Any gap in CE functionality stays open until we verify an equivalent workflow.
 
 ### Follow a story across series
 
