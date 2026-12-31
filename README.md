@@ -67,7 +67,7 @@ Open any comic and choose **Series** beside **Overview**. Check its Comic Vine v
 
 | I want to… | Start with |
 | --- | --- |
-| Read without setting up an online account | [Add a few books](docs/first-run.md#2-add-your-first-comics) |
+| Read without setting up an online account | [Add a few books](docs/first-run.md#add-your-first-comics) |
 | Resume yesterday’s comic or find the next one | [Keep Reading and On Deck](docs/reading.md) |
 | Compare two copies and keep the right one | [Review duplicates](docs/collection.md#review-duplicates) |
 | Fix a match or wait for a new issue | [Manual matching](docs/organize.md#match-a-comic) |

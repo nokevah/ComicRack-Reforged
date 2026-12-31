@@ -4,7 +4,7 @@ Pick a comic you’ve been meaning to read. If you have the next issue, grab tha
 
 You can do all of this offline. Start with **copies** of your comics so you can try the library tools without touching your originals.
 
-## 1. Give Reforged a home
+## Give Reforged a home
 
 [Download ComicRack Reforged for Windows x64](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip)
 
@@ -14,17 +14,37 @@ On the welcome screen, leave **Import Folder** pointing to **Inbox**. Choose **K
 
 > **Why change that one setting?** If you later convert a CBR to CBZ, you’ll keep both copies. The v0.7.0 default permanently deletes the CBR after a successful conversion. Scanning and reading never require conversion.
 
-## 2. Add your first comics
+## Add your first comics
 
-Return to the folder where you opened Reforged. There’s a new folder beside the app called **ReforgedData**. Open it, then open **Inbox** and paste copies of your CBZ files there.
+In File Explorer, open **ReforgedData** beside the app. Paste copies of your comics into **Inbox**. For example, here’s what the first two issues of our fictional series *Apogee* would look like.
+
+```text
+ComicRack Reforged
+├── reforged.exe
+├── reforged-cli.exe
+└── ReforgedData
+    └── Inbox
+        ├── Apogee 001.cbz
+        └── Apogee 002.cbz
+```
 
 Back in Reforged, click **Scan Import Folder** in the left sidebar. Open **All Comics**. You should see a cover for each issue you added.
 
-**An empty shelf?** Open **Manage → Import Folder** and compare the displayed path with the folder you just used. Choose **Inbox** if needed and scan again. **Refresh** reloads the catalogue. **Scan Import Folder** looks for new files.
+<details>
+<summary>My shelf is empty after scanning</summary>
 
-**Only have CBRs?** Install [7-Zip](https://www.7-zip.org/) in its usual Windows location, `C:\Program Files\7-Zip\7z.exe`. Once it’s there, you can read CBRs directly.
+Open **Manage → Import Folder** and compare the displayed path with the folder you just used. Choose **Inbox** if needed and scan again. **Refresh** reloads the catalogue. **Scan Import Folder** looks for new files.
 
-## 3. Lose your place on purpose
+</details>
+
+<details>
+<summary>Can I read CBR files without converting them?</summary>
+
+Yes. Install [7-Zip](https://www.7-zip.org/) in its usual Windows location, `C:\Program Files\7-Zip\7z.exe`. Once it’s there, you can read CBRs directly.
+
+</details>
+
+## Pick up where you left off
 
 Double-click a cover to see **Issue Details**, then choose **Read**. Stay in the same window or give the comic a window of its own. You can remember that choice for next time.
 
