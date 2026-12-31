@@ -44,7 +44,7 @@ Keep a permanent collection separate from weekly imports. Start by making scans 
 
 ### What counts as complete?
 
-**ComicRack Community Edition functionality is the minimum for a complete replacement.** The [CE parity checklist](parity.md) tracks what still needs evidence. A feature appearing in the preview does not establish parity. Dates and milestone boundaries can change as gaps surface.
+**ComicRack CE sets the minimum for what you can accomplish.** We can combine steps, redesign menus and retire obsolete controls. If a control serves a useful purpose, we need a clear way to achieve the same result. The [CE parity checklist](parity.md) tracks what still needs evidence. A feature appearing in the preview does not establish parity. Dates and milestone boundaries can change as gaps surface.
 
 Windows tests, version checks, portable builds, dependency sources and checksums are automated. Publication remains manual. Preview builds are unsigned.
 
@@ -60,7 +60,7 @@ This is a trial. Provider support depends on the results.
 
 ## Feature backlog
 
-The table above assigns the main work to milestones. The details below include enhancements and investigations. Any gap in CE functionality stays open until we verify an equivalent workflow.
+The table above assigns the main work to milestones. The details below include enhancements and investigations. A missing workflow stays open until we verify that you can achieve the same result and preserve your data.
 
 ### Follow a story across series
 

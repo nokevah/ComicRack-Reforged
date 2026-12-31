@@ -55,7 +55,7 @@ Double-click the first cover and choose **Read**. Jump a few pages ahead, then p
 | **v1.0 feasibility study** | Explore a macOS port first, followed by Linux. Windows x64 is the only current build. |
 
 
-**Our minimum for a complete replacement is ComicRack CE functionality.** [Track parity](docs/parity.md) · [Full roadmap and current limits →](docs/roadmap.md)
+**Our goal is to support the work you do in ComicRack CE, with room to make it easier.** [Track parity](docs/parity.md) · [Full roadmap and current limits →](docs/roadmap.md)
 
 ## Which issue am I missing?
 

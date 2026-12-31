@@ -1,8 +1,14 @@
 # Can Reforged replace ComicRack CE?
 
-**Not yet.** v0.7.0 is a test-library preview. Our minimum is equivalent functionality for ComicRack CE users. Keep your original catalogue and files until the workflows you rely on have been verified.
+**Not yet.** v0.7.0 is a test-library preview. ComicRack CE sets the minimum for what you can accomplish. Keep your original catalogue and files until the workflows you rely on have been verified.
 
 Our starting reference is [ComicRack CE at 09f529a](https://github.com/maforget/ComicRackCE/tree/09f529a). Record differences against newer CE versions as we encounter them. This is a first inventory, not an exhaustive comparison. A missing row is an open question.
+
+## What counts as a match?
+
+Suppose you use a Smart List to find unread issues from two publishers. Reforged can replace several dialogs with a few clicks. The list still needs to find the same issues, update as you read and survive a restart.
+
+We can retire a redundant button if another route covers its job. For a redesigned workflow, link the new steps and record any trade-offs. If a useful capability disappears, the gap stays open.
 
 ## How we check
 
