@@ -1,0 +1,27 @@
+name: Report a problem
+description: Tell us what happened in Reforged.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "This report is public. Leave out API keys, full paths, logs with personal details, comic scans and database files."
+  - type: input
+    id: version
+    attributes:
+      label: Reforged version and Windows version
+      placeholder: "0.7.0 on Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: Include the screen, buttons and file format. Invent example titles if needed.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true

@@ -1,0 +1,13 @@
+/target/
+/ReforgedData/
+*.cbz
+*.cbr
+*.rar
+*.zip
+*.sqlite*
+*.db
+*.log
+*.exe
+.env*
+*.key
+*.pem
