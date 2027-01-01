@@ -783,7 +783,7 @@ impl Library {
             cards = cards.child(
                 card()
                     .bg(rgb(p.tint))
-                    .child(art().child(cover(self.images[i].clone())))
+                    .child(art().child(cover(self.cover_image(i))))
                     .child(
                         info()
                             .child(title("YOUR FILE", 12., p.accent))
@@ -818,7 +818,7 @@ impl Library {
                     ));
                     if self.demo && issue.is_object() {
                         if n == 0 {
-                            media = media.child(cover(self.images[i].clone()));
+                            media = media.child(cover(self.cover_image(i)));
                         } else {
                             media = media.child(label("No sample cover", 13., p.muted).h(px(h)));
                         }

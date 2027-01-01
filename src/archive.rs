@@ -186,7 +186,12 @@ fn scaled_image(cover: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>> {
     limits.max_image_height = Some(16000);
     limits.max_alloc = Some(256 << 20);
     reader.limits(limits);
-    let thumb = reader.decode()?.thumbnail(width, height).to_rgb8();
+    let image = reader.decode()?;
+    let thumb = if image.width() <= width && image.height() <= height {
+        image.into_rgb8()
+    } else {
+        image.thumbnail(width, height).to_rgb8()
+    };
     let mut bytes = vec![];
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 87).encode_image(&thumb)?;
     Ok(bytes)
@@ -429,6 +434,94 @@ mod tests {
         z.finish()?;
         Ok(())
     }
+    #[test]
+    fn read_only_location_relinks_only_a_verified_set() -> Result<()> {
+        let db = crate::Store::fixture();
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("Series");
+        let new = temp.path().join("Moved");
+        std::fs::create_dir(&source)?;
+        make(&source.join("First.cbz"),"cover.png")?;
+        make(&source.join("Second.cbz"),"cover.png")?;
+        let inbox = db.folder()?;
+        let progress = |_: usize, _: usize, _: &str| {};
+        db.scan_library(&source,&progress)?;
+        assert_eq!(db.folder()?,inbox);
+        let books = db.call("books",&[])?;
+        let id = books[0]["id"].to_string();
+        db.call("favorite",&[id.clone(),"true".into()])?;
+        assert!(db.publisher_preview(&db.rules()?)?.is_empty());
+        assert!(db.scan_library(temp.path(),&progress).is_err());
+        std::fs::rename(&source,&new)?;
+        assert!(db.scan_library(&source,&progress).is_err());
+        let second = new.join("Second.cbz");
+        let backup = temp.path().join("safe");
+        std::fs::rename(&second,&backup)?;
+        assert!(db.relink_library(&source,&new,&progress).is_err());
+        let mut bytes = std::fs::read(&backup)?;
+        bytes[0] ^= 1;
+        std::fs::write(&second,bytes)?;
+        std::fs::File::options().write(true).open(&second)?.set_modified(backup.metadata()?.modified()?)?;
+        assert!(db.relink_library(&source,&new,&progress).is_err());
+        assert_eq!(db.call("books",&[])?[0]["path"],books[0]["path"]);
+        std::fs::remove_file(&second)?;
+        std::fs::rename(backup,&second)?;
+        assert_eq!(db.relink_library(&source,&new,&progress)?["relinked"],2);
+        let after = db.call("books",&[])?;
+        assert_eq!(after[0]["id"].to_string(),id);
+        assert_eq!(after[0]["favorite"],true);
+        assert_eq!(db.scan_library(&new,&progress)?["cached"],2);
+        db.detach_library(&new)?;
+        assert!(second.exists());
+        assert!(db.call("books",&[])?.as_array().unwrap().is_empty());
+        db.scan_library(&new,&progress)?;
+        assert_eq!(db.call("books",&[])?[0]["favorite"],true);
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_locations_preserve_siblings_and_scope_publisher_cleanup() -> Result<()> {
+        let root = crate::catalog::data()?;
+        crate::catalog::directory(&root)?;
+        let inbox = root.join("Inbox");
+        crate::catalog::directory(&inbox)?;
+        let dir = tempfile::tempdir_in(&inbox)?;
+        let open = || crate::Store::init(rusqlite::Connection::open(dir.path().join("test.db"))?, "[]");
+        let db = open()?;
+        let a = dir.path().join("Run");
+        let b = dir.path().join("Run2");
+        std::fs::create_dir(&a)?;
+        std::fs::create_dir(&b)?;
+        make(&a.join("First.cbz"), "cover.png")?;
+        make(&b.join("Second.cbz"), "cover.png")?;
+        let report = |_: usize, _: usize, _: &str| {};
+        db.scan(Some(&a), &report)?;
+        let first = db.call("books", &[])?[0]["id"].clone();
+        db.keep_current_location(true)?;
+        assert_eq!(db.scan(Some(&b), &report)?["indexed"], 1);
+        db.keep_current_location(true)?;
+        drop(db);
+        let db = open()?;
+        assert_eq!(db.library_locations()?, vec![a.clone(), b.clone()]);
+        let offline = dir.path().join("offline");
+        std::fs::rename(&a, &offline)?;
+        assert!(db.scan(Some(&a), &report).is_err());
+        assert_eq!(db.scan(None, &report)?["cached"], 1);
+        assert_eq!(db.call("books", &[])?.as_array().unwrap().len(), 2);
+        std::fs::rename(&offline, &a)?;
+        assert!(db.inactive_books()?.contains(&first.as_i64().unwrap()));
+        assert_eq!(db.publisher_preview(&db.rules()?)?.len(), 1);
+        assert!(db.scan(Some(dir.path()), &report).is_err());
+        assert_eq!(db.folder()?, b);
+        assert_eq!(db.scan(Some(&a), &report)?["cached"], 1);
+        assert_eq!(db.call("books", &[])?[0]["id"], first);
+        db.keep_current_location(false)?;
+        assert_eq!(db.scan(Some(&b), &report)?["cached"], 1);
+        assert_eq!(db.call("books", &[])?.as_array().unwrap().len(), 1);
+        assert!(a.join("First.cbz").is_file());
+        Ok(())
+    }
+
     #[test]
     fn watched_inbox_and_reversible_conversion() -> Result<()> {
         let db = crate::Store::fixture();

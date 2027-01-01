@@ -583,10 +583,14 @@ impl Store {
             )?;
         }
         if !demo {
+            let unchanged: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM cv_links WHERE book=?1 AND stamp=?2 AND fields=?3)",
+                params![id, stamp, fields.to_string()], |r| r.get(0))?;
             tx.execute(
                 "INSERT OR REPLACE INTO cv_links VALUES(?1,?2,?3,?4,?5)",
                 params![id, stamp, vid, iid, fields.to_string()],
             )?;
+            if !unchanged { Self::queue_metadata(&tx, id)?; }
         }
         result.as_object_mut().unwrap().remove("waiting_volume");
         result["chosen"] = json!(row);
@@ -993,6 +997,7 @@ impl Store {
                 )?;
                 if !demo {
                     tx.execute("DELETE FROM cv_links WHERE book=?1", [id])?;
+                    tx.execute("DELETE FROM metadata_queue WHERE book=?1 AND NOT EXISTS(SELECT 1 FROM metadata_edits WHERE book=?1)", [id])?;
                 }
                 tx.execute("UPDATE cv_jobs SET state='review',result=json_set(json_remove(result,'$.fields','$.chosen','$.manual'),'$.reason','Cleared · review cached issues') WHERE profile=?1 AND book=?2",params![name,id])?;
                 tx.commit()?;
@@ -1402,7 +1407,11 @@ mod tests {
         let r = db.scrape(false, &[], None, 0, &|_, _, _| {})?;
         assert_eq!(r["review"], 1);
         assert_eq!(r["requests"], 0);
+        db.0.execute_batch("INSERT OR REPLACE INTO settings VALUES('scan_folder','demo');
+            UPDATE files SET path='demo/3.cbz' WHERE book=3;
+            UPDATE books SET data=json_set(data,'$.format','CBZ') WHERE id=3;")?;
         db.accept(false, 3, 1, true, true)?;
+        assert_eq!(db.0.query_row("SELECT book FROM metadata_queue",[],|r|r.get::<_,i64>(0))?,3);
         assert_eq!(db.call("books", &[])?[2]["comicvine"]["volume"], 2);
         db.call("cv-pause", &["live".into()])?;
         assert!(halted(&db.0)?);

@@ -2,11 +2,14 @@ use super::*;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 pub(super) enum Job {
+    AutoMetadata,
     Checklist(i64),
     MissingArt(Vec<String>),
     Compare(Vec<(i64, String)>),
     Workflow(reforged::workflow::Batch),
     Scan(Option<PathBuf>),
+    Library(PathBuf),
+    Relink(PathBuf, PathBuf),
     Export(Vec<i64>),
     Convert(Vec<i64>, reforged::Original),
     Scrape(bool, Vec<i64>, Option<String>),
@@ -20,14 +23,20 @@ enum Event {
     Done(anyhow::Result<Value>),
 }
 impl Library {
-    #[cfg(not(test))]
     pub(super) fn watch_import(cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
             let mut previous = None;
             let mut processed = None;
             loop {
                 cx.background_executor().timer(Duration::from_secs(5)).await;
-                let Ok(folder) = view.update(cx, |s, _| s.watch_ready().then(|| s.folder.clone()))
+                let Ok(folder) = view.update(cx, |s, cx| {
+                    if s.idle_for_files() && s.db.metadata_due() {
+                        s.start(Job::AutoMetadata, cx);
+                        cx.notify();
+                        return None;
+                    }
+                    s.watch_ready().then(|| s.folder.clone())
+                })
                 else {
                     break;
                 };
@@ -60,8 +69,10 @@ impl Library {
         })
         .detach();
     }
-    #[cfg(not(test))]
     fn watch_ready(&self) -> bool {
+        self.idle_for_files() && self.db.watching()
+    }
+    fn idle_for_files(&self) -> bool {
         self.running.is_none()
             && self.setup.page == 0
             && self.wizard == 0
@@ -71,7 +82,27 @@ impl Library {
             && self.ui.convert.is_empty()
             && !self.organizing
             && !self.reviewing
-            && self.db.watching()
+            && self.reader.is_none()
+            && self.ui.issue.editing.is_empty()
+    }
+    pub(super) fn choose_library(&mut self, old: Option<PathBuf>, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false, directories: true, multiple: false,
+            prompt: Some(if old.is_some() { "Verify and Relink" } else { "Add Read-only Library" }.into()),
+        });
+        cx.spawn(async move |view, cx| {
+            if let Ok(Ok(Some(mut paths))) = prompt.await
+                && let Some(root) = paths.pop()
+            {
+                let _ = view.update(cx, |s,cx| {
+                    let job = match old {
+                        Some(path) => Job::Relink(path,root),
+                        None => Job::Library(root),
+                    };
+                    s.start(job,cx);
+                });
+            }
+        }).detach();
     }
     pub(super) fn choose_folder(&mut self, cx: &mut Context<Self>) {
         let setup = self.setup.page == 1;
@@ -109,12 +140,15 @@ impl Library {
             return;
         }
         let title = match &job {
+            Job::AutoMetadata => "Writing CBZ Metadata",
             Job::MissingArt(_) => "Loading Missing Covers",
             Job::Checklist(_) => "Checking Volume",
             Job::Compare(_) => "Comparing Copies",
             Job::Workflow(_) => "Library Workflow",
             Job::Scrape(..) => "Comic Vine",
             Job::Scan(_) => "Scanning Folder",
+            Job::Library(_) => "Indexing Library",
+            Job::Relink(..) => "Verifying Replacement",
             Job::Convert(..) => "Converting to CBZ",
             Job::Export(_) => "Exporting CBZ",
             Job::Art(_) => "Loading Cover",
@@ -157,6 +191,7 @@ impl Library {
                     Ok(db)
                 })
                 .and_then(|db| match job {
+                    Job::AutoMetadata => db.flush_metadata(&report),
                     Job::Scrape(demo, ids, q) => {
                         db.scrape_stream(demo, &ids, q.as_deref(), 540, &report, &|id, v| {
                             let _ = tx.send(Event::Issue(id, v));
@@ -177,6 +212,8 @@ impl Library {
                     Job::Checklist(id) => db.check_volume(id, &report),
                     Job::Compare(items) => db.compare_copies(&items, &report),
                     Job::Workflow(batch) => db.run_batch(batch, &report),
+                    Job::Library(root) => db.scan_library(&root, &report),
+                    Job::Relink(old,new) => db.relink_library(&old, &new, &report),
                     Job::Scan(path) => db.scan(path.as_deref(), &report),
                     Job::Convert(ids, policy) => db.convert_with_policy(&ids, policy, &report),
                     Job::Export(ids) => db.export(&ids, 6, &report),
@@ -256,6 +293,25 @@ impl Library {
         }
         let errors = v["errors"].as_array().map_or(0, Vec::len);
 
+        if let Some(updates) = v["auto_metadata"].as_array() {
+            let changed: std::collections::HashMap<_, _> = updates.iter()
+                .filter_map(|u| Some((u["id"].as_i64()?, u))).collect();
+            for b in &mut self.books {
+                if let Some(u) = b["id"].as_i64().and_then(|id| changed.get(&id)) {
+                    b["stamp"] = u["stamp"].clone();
+                    b["mb"] = u["mb"].clone();
+                    b["metadata"] = Value::Bool(true);
+                }
+            }
+            self.drawer.invalidate();
+            self.status = format!("{} CBZ files updated", updates.len());
+            return Ok(());
+        }
+        if let Some(n) = v["relinked"].as_u64() {
+            self.reload()?;
+            self.status = format!("Relinked {n} verified files");
+            return Ok(());
+        }
         if let Some(urls) = v["missing_art"].as_array() {
             let mut loaded = 0;
             for url in urls.iter().filter_map(Value::as_str) {
@@ -270,6 +326,7 @@ impl Library {
             self.status = format!("{loaded} of {} missing covers loaded", v["requested"]);
         } else if v["checked_volume"].is_number() {
             self.collection.data = self.db.checklists()?;
+            self.collection.invalidate_dashboard();
             self.status = format!(
                 "{} issues checked · {} requests · {} cached",
                 v["issues"], v["requests"], v["hits"]
@@ -345,7 +402,6 @@ impl Library {
                 v["list_items"]
             );
         } else {
-            self.images.clear();
             self.selected = None;
             self.detail = false;
             if self.tab == 1 {

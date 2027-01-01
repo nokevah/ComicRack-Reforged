@@ -11,40 +11,7 @@ pub(super) fn position(b: &Value) -> String {
     )
 }
 
-// An exact provider run wins. Keep unlinked runs separate from known volumes.
-pub(super) fn update(books: &mut [Value]) {
-    let mut runs = std::collections::HashMap::new();
-    for (i, b) in books.iter_mut().enumerate() {
-        b["on_deck"] = false.into();
-        let Ok(n) = issue(b).trim().parse::<f64>() else {
-            continue;
-        };
-        if !n.is_finite() {
-            continue;
-        }
-        let key = if let Some(id) = b["comicvine"]["volume"].as_i64() {
-            format!("cv/{id}")
-        } else {
-            let series = text(b, "series").trim();
-            if series.is_empty() {
-                continue;
-            }
-            format!("{series}|{}|{}", text(b, "pub"), b["vol"]).to_lowercase()
-        };
-        runs.entry(key).or_insert_with(Vec::new).push((n, i));
-    }
-    for run in runs.values_mut() {
-        if run.iter().any(|&(_, i)| partial(&books[i])) {
-            continue;
-        }
-        run.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some(&(last, _)) = run.iter().rev().find(|&&(_, i)| books[i]["read"] == true)
-            && let Some(&(_, next)) = run.iter().find(|&&(n, _)| n > last)
-        {
-            books[next]["on_deck"] = true.into();
-        }
-    }
-}
+pub(super) use reforged::smart::update_on_deck as update;
 
 #[cfg(test)]
 #[core::prelude::v1::test]
@@ -69,21 +36,31 @@ fn next_per_volume() {
 
 impl Library {
     pub(super) fn sync_progress(&mut self, b: &reader::Book, done: bool) {
-        let Some(book) = self
+        let Some(index) = self
             .books
-            .iter_mut()
-            .find(|x| x["id"] == b.id && text(x, "stamp") == b.stamp)
+            .iter()
+            .position(|x| x["id"] == b.id && text(x, "stamp") == b.stamp)
         else {
             return;
         };
+        let book = &mut self.books[index];
+        let percent = reforged::smart::read_percentage(book);
         let was_partial = partial(book);
         let was_read = book["read"] == true;
         book["progress"] = b.place.page.into();
         book["read"] = done.into();
+        self.drawer.tags.apply(book);
         // Most page turns only move the indicator. Rebuild shelves only at transitions.
         if was_partial == partial(book) && done == was_read {
+            if percent != reforged::smart::read_percentage(book) {
+                self.drawer.progress_changed();
+                self.smart
+                    .refresh_reading_at(&self.books, index, &mut self.counts);
+            }
             return;
         }
+        self.drawer.invalidate();
+        self.collection.invalidate_dashboard();
         update(&mut self.books);
         for scope in ["On Deck", "Keep Reading", "Unread"] {
             self.counts.insert(
@@ -94,13 +71,11 @@ impl Library {
                     .count(),
             );
         }
-        if done != was_read {
-            for (id, query) in &self.smart.queries {
-                self.counts.insert(
-                    id.clone(),
-                    self.books.iter().filter(|x| query.test(x)).count(),
-                );
-            }
+        if self.smart.queries.values().any(|q| q.depends_on_deck()) {
+            self.smart.refresh_members(&self.books, &mut self.counts);
+            return;
         }
+        self.smart
+            .refresh_reading_at(&self.books, index, &mut self.counts);
     }
 }

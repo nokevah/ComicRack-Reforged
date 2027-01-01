@@ -38,6 +38,7 @@ pub(super) fn panel(
     let items: &[(&str, &str)] = if reader {
         &[
             ("Turn pages", "←  →"),
+            ("Previous / next page", "Mouse Back / Forward"),
             ("Next / previous", "PgDn / PgUp"),
             ("First / last", "Home / End"),
             ("Jump to page", "G"),
@@ -47,7 +48,7 @@ pub(super) fn panel(
             ("Fit page / width", "0 / W"),
             ("Two pages", "D"),
             ("Continuous scroll", "C"),
-            ("Right to left", "M"),
+            ("Manga Mode", "M"),
             ("Fullscreen", "F / F11"),
             ("Toggle controls", "H / Tab"),
             ("Back", "Esc"),
@@ -55,6 +56,7 @@ pub(super) fn panel(
     } else {
         &[
             ("Open issue details", "Double-click"),
+            ("Browsing history", "Mouse Back / Forward"),
             ("Toggle selection", "Ctrl + click"),
             ("Select range", "Shift + click"),
             ("Add range", "Ctrl + Shift + click"),

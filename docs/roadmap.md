@@ -6,16 +6,16 @@ The goal is simple. Bring in a week’s comics, sort out the awkward matches, pr
 
 ## Available today
 
-**Complete** means this particular workflow shipped in the Windows v0.7.0 preview. **Limited** marks a boundary worth knowing about before trying it. Use copies while testing.
+**Complete** means this particular workflow shipped in the Windows v0.7.2 preview. **Limited** marks a boundary worth knowing about before trying it. Use copies while testing.
 
 | Area | Complete in the preview | Current limits |
 | --- | --- | --- |
-| Library | Cover and list views, search, favourites, filters, folder watching and publisher rules | Scanning is restricted to test locations. Watching runs while the app is open. |
+| Library | Cover and list views, search, favourites, filters, folder watching and publisher rules | Multiple locations support incremental scans and relinking. Watching runs while the app is open. |
 | Reading | Built-in reader, separate window, thumbnail navigation, bookmarks, zoom, spreads, continuous scrolling and right-to-left mode | External reader selection is still on the wishlist. |
 | Progress | Dashboard, Keep Reading, On Deck and automatic completion | On Deck needs another available issue in the same run. |
 | Collection Intelligence | Volume checklists, missing issues, exclusions, optional faded covers and duplicate comparison with cleanup | Verified gaps need a linked Comic Vine volume. Extra covers alone cannot identify a printing. |
-| Metadata | Comic Vine matching, manual review, remembered volumes, saved issues, review history and metadata writing | Online matching needs your own key. Saving a match and writing to a file are separate steps. |
-| Smart Lists | Saved rules, live results and manually launched automations | One group of up to 32 rules. |
+| Metadata | Comic Vine matching, manual review, remembered volumes, saved issues, review history and metadata writing | Online matching needs your own key. Background writing is enabled by default for eligible Inbox CBZs. |
+| Smart Lists | [Nested groups, exclusions, Read Percentage, Custom Fields and Virtual Tags](filters.md) | CE list import remains experimental. Rebuild rules in Reforged. |
 | File tools | Quick Organize, naming templates, verified CBR conversion and CBZ export | CBR needs 7-Zip. Review the original-file setting before conversion. |
 | Recovery | Recycle Bin for comics and Smart Lists, restore and configurable retention | Permanent deletion and expired copies need an independent backup. |
 | Appearance | Themes, custom accents, light, dark, system and hybrid modes, cover size and spacing | More work remains on accessibility and mixed display scaling. |
@@ -23,15 +23,9 @@ The goal is simple. Bring in a week’s comics, sort out the awkward matches, pr
 
 ## Next milestones
 
-### v0.7.1 · Library Foundations — in development
-
-Keep a permanent collection separate from weekly imports. Start by making scans independent across locations and loading covers only as needed. Then add location management, offline handling, relinking and network storage validation. Until those checks pass, keep using test copies.
-
 | Target | Focus | What has to work |
 | --- | --- | --- |
-| v0.7.1 | Library Foundations | Multiple persistent locations, incremental scanning, bounded cover loading, disconnected drives and safe relinking |
-| v0.7.2 | Smart Lists & Advanced Filters | Nested and negated rules, custom fields, Virtual Tags, filter drawer, saved views and explanations |
-| v0.7.3 | Metadata Management | Bulk edits, provider corrections, conflict review and pending write tracking |
+| v0.7.3 | Saved Views, advanced search and metadata management | Field-specific search, saved views, bulk edits, provider corrections, conflict review and pending write tracking |
 | v0.7.4 | File Management | Independent moves, renaming, copying, cross-drive transfers and reusable organization profiles |
 | v0.7.5 | Recovery & Background Jobs | Backups, granular restore, job queue, tray controls and safe resume |
 | v0.7.6 | Reading Lists | Manual collections, ordered CBL round trips, missing entries and reading position |

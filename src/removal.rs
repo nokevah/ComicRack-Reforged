@@ -56,6 +56,17 @@ impl Store {
         )?;
         Ok(())
     }
+    // Only use catalogue artwork for the exact item held in the bin.
+    pub fn bin_cover(&self, id: i64, expires: i64) -> Result<Vec<u8>> {
+        let sql = if id < 0 {
+            "SELECT f.cover FROM originals o JOIN files f ON f.book=o.book AND f.stamp=o.new_stamp
+             WHERE o.id=-?1 AND o.expires=?2 AND o.pending=0"
+        } else {
+            "SELECT f.cover FROM book_bin b JOIN files f ON f.book=b.book AND f.stamp=b.stamp
+             WHERE b.book=?1 AND b.expires=?2"
+        };
+        Ok(self.0.query_row(sql, [id,expires], |r|r.get(0))?)
+    }
     pub fn removed(&self) -> Result<Vec<(i64, String, i64, bool)>> {
         let mut stmt = self.0.prepare(
             "SELECT book,path,expires,disk FROM book_bin WHERE expires>?1 UNION ALL SELECT -id,path,expires,1 FROM originals WHERE pending=0 AND expires>?1 ORDER BY path",
@@ -390,6 +401,8 @@ mod tests {
         assert_eq!(db.remove_books(&items, false, true)?, 1);
         assert!(db.skip_remove() && file.exists());
         let expires = db.removed()?[0].2;
+        assert_eq!(db.bin_cover(1,expires)?, vec![1]);
+        assert!(db.bin_cover(1,expires+1).is_err());
         assert!(db.purge_entry(false, 1, expires + 1).is_err());
         db.restore_book(1)?;
         assert!(db.purge_entry(false, 1, expires).is_err());

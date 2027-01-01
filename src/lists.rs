@@ -9,12 +9,49 @@ fn key(b: &Value) -> Key {
 #[derive(Default)]
 pub(super) struct Lists {
     pub queries: HashMap<String, Query>,
+    pub members: HashMap<String, Vec<bool>>,
     pub editor: Option<Editor>,
     pub order: Vec<usize>,
     pub chosen: HashSet<Key>,
     anchor: Option<i64>,
 }
 impl Lists {
+    // Compute membership alongside sidebar counts, never in a paint pass.
+    pub fn refresh_members(&mut self, books: &[Value], counts: &mut HashMap<String, usize>) {
+        self.members.clear();
+        for (id, query) in &self.queries {
+            let flags: Vec<_> = books.iter().map(|b| query.test(b)).collect();
+            counts.insert(id.clone(), flags.iter().filter(|&&hit| hit).count());
+            self.members.insert(id.clone(), flags);
+        }
+    }
+
+    pub fn refresh_reading_at(
+        &mut self,
+        books: &[Value],
+        i: usize,
+        counts: &mut HashMap<String, usize>,
+    ) {
+        for (id, query) in &self.queries {
+            if !query.depends_on_reading() {
+                continue;
+            }
+            let Some(flag) = self.members.get_mut(id).and_then(|flags| flags.get_mut(i)) else {
+                continue;
+            };
+            let hit = query.test(&books[i]);
+            if *flag != hit {
+                let count = counts.entry(id.clone()).or_default();
+                if hit {
+                    *count += 1;
+                } else {
+                    *count = count.saturating_sub(1);
+                }
+                *flag = hit;
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.chosen.clear();
         self.anchor = None;
@@ -66,6 +103,8 @@ impl Editor {
     fn query(&self, cx: &App) -> Query {
         Query {
             any: self.any,
+            groups: vec![],
+            negate: false,
             rules: self
                 .rows
                 .iter()
@@ -155,6 +194,8 @@ impl Library {
                     search.as_str(),
                     Query {
                         any: false,
+                        groups: vec![],
+                        negate: false,
                         rules: vec![Rule::new("Search", &search)],
                     },
                 )
@@ -164,10 +205,19 @@ impl Library {
                     "",
                     Query {
                         any: false,
+                        groups: vec![],
+                        negate: false,
                         rules: vec![Rule::new("Format", "CBR")],
                     },
                 )
             };
+            if let Some(id)=id && !q.flat_editor_supported() {
+                return self.edit_filters(id,q,w,cx);
+            }
+            anyhow::ensure!(
+                q.flat_editor_supported(),
+                "This list needs the Advanced Rules editor. Its rules are unchanged."
+            );
             self.smart.editor = Some(Editor {
                 id,
                 name: input(n, "List name", w, cx),
@@ -202,6 +252,9 @@ impl Library {
                 self.smart.clear();
                 self.selected = None;
                 self.detail = false;
+                self.drawer.editing=None;
+                self.clear_drawer(w,cx);
+                self.drawer.open=false;
                 self.scope = format!("list:{id}");
                 self.tab = 0;
                 self.search.update(cx, |e, cx| e.set_value("", w, cx));
@@ -443,5 +496,35 @@ impl Library {
             )
         }
         panel
+    }
+}
+
+#[core::prelude::v1::test]
+fn grouped_membership_tracks_reading_transitions() {
+    let mut lists = Lists::default();
+    let rule = Rule {
+        field: "Reading".into(),
+        op: "Has value".into(),
+        value: "In progress".into(),
+    };
+    let child = Query {
+        rules: vec![rule],
+        ..Query::default()
+    };
+    lists.queries.insert(
+        "sample".into(),
+        Query {
+            groups: vec![child],
+            ..Query::default()
+        },
+    );
+    let mut counts = HashMap::new();
+    let mut books = [serde_json::json!({"progress":0,"read":false})];
+    lists.refresh_members(&books, &mut counts);
+    for (page, done, expected) in [(1, false, 1), (2, false, 1), (3, true, 0)] {
+        books[0] = serde_json::json!({"progress":page,"read":done});
+        lists.refresh_reading_at(&books, 0, &mut counts);
+        assert_eq!(counts["sample"], expected);
+        assert_eq!(lists.members["sample"][0], expected == 1);
     }
 }

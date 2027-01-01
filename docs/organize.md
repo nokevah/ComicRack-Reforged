@@ -13,7 +13,7 @@ Open **Manage → Scrape Metadata**. Try the offline samples to learn the contro
 - **Wrong match already saved?** Use **Fix Match** from Issue Details to review alternatives.
 - **Interrupted?** Resume pending work. If the provider requests a cooldown, wait before retrying. Recent results can come from the cache.
 
-A match updates the catalogue. Embedding that match in a file is a separate action.
+**Automatic metadata writing is on by default.** New metadata edits and accepted live matches can update writable Inbox CBZs. Turn it off in Settings before editing if you prefer catalogue-only changes. Custom Fields and Virtual Tags stay in the catalogue.
 
 ## Organize a batch
 

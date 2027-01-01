@@ -119,8 +119,10 @@ impl Store {
         let mut stamps = self
             .0
             .prepare("SELECT stamp FROM files WHERE book=?1 AND visible IN (1,2)")?;
+        let inactive = self.inactive_books()?;
         for b in self.call("publisher-books", &[])?.as_array().unwrap() {
             let id = b["id"].as_i64().unwrap();
+            if inactive.contains(&id) { continue; }
             let Some(stamp) = stamps
                 .query_map([id], |r| r.get::<_, String>(0))?
                 .next()

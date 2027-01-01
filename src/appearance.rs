@@ -471,6 +471,17 @@ impl Library {
                         )),
                 );
             panel = panel
+                .child(section("METADATA"))
+                .child(gpui_kit::component::checkbox::Checkbox::new("auto-metadata")
+                    .label("Automatically write metadata to CBZ files")
+                    .checked(self.db.auto_metadata())
+                    .on_change(cx.listener(|s, on: &bool, _, cx| {
+                        if let Err(e) = s.db.set_auto_metadata(*on) {
+                            s.status = e.to_string();
+                        }
+                        cx.notify();
+                    })))
+                .child(label("Saves edits and accepted matches in the background for writable Inbox CBZs. Turning this off cancels queued writes.", 13., p.muted).whitespace_normal())
                 .child(section("CBZ CONVERSION")).child(self.original_choices("settings", self.db.original_policy(), cx))
                 .child(section("IMPORTS")).child(self.import_controls(false, cx));
         } else {

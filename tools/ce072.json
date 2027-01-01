@@ -1,0 +1,140 @@
+{
+  "books": [
+    {
+      "path": "M:\\Comics\\A.CBR",
+      "provider": 42,
+      "dirty": false,
+      "pages": 100,
+      "progress": 8,
+      "age": 13
+    },
+    {
+      "path": "M:\\CBR backups\\B.cbz",
+      "provider": null,
+      "dirty": true,
+      "pages": 100,
+      "progress": 9,
+      "age": 14
+    },
+    {
+      "path": "M:\\Comics\\C.cbz",
+      "provider": 42,
+      "dirty": true,
+      "pages": 100,
+      "progress": 10,
+      "age": 15
+    },
+    {
+      "path": "M:\\Comics\\D.cbz",
+      "provider": null,
+      "dirty": false,
+      "pages": 100,
+      "progress": 93,
+      "age": -1
+    },
+    {
+      "path": "M:\\Comics\\E.cbz",
+      "provider": "",
+      "dirty": false,
+      "pages": 100,
+      "progress": 94,
+      "age": 25
+    },
+    {
+      "path": "M:\\Comics - To Be Imported\\F.cbz",
+      "provider": 42,
+      "dirty": false,
+      "pages": 100,
+      "progress": 0,
+      "age": 1
+    },
+    {
+      "path": "M:\\Comics - To Be Imported\\G.cbz",
+      "provider": 42,
+      "dirty": true,
+      "pages": 100,
+      "progress": 1,
+      "age": 30
+    },
+    {
+      "path": "M:\\Comics - To Be Imported\\H.cbz",
+      "provider": null,
+      "dirty": false,
+      "pages": 100,
+      "progress": 2,
+      "age": 60
+    },
+    {
+      "path": "M:\\Comics\\I.cbz",
+      "provider": 42,
+      "dirty": false,
+      "pages": 100,
+      "progress": 99,
+      "age": 0
+    },
+    {
+      "path": "M:\\Comics - To Be Imported\\J.cbr",
+      "provider": 42,
+      "dirty": false,
+      "pages": 100,
+      "progress": 4,
+      "age": 15
+    },
+    {
+      "path": "M:\\Comics\\K.cbz",
+      "provider": 42,
+      "dirty": false,
+      "pages": 100,
+      "progress": 9,
+      "age": 14
+    },
+    {
+      "path": "M:\\Comics\\L.cbz",
+      "provider": 42,
+      "dirty": false,
+      "pages": 0,
+      "progress": 0,
+      "age": 16
+    }
+  ],
+  "expected": {
+    "Convert to CBZ": [
+      1,
+      10
+    ],
+    "Files to update": [
+      3,
+      7
+    ],
+    "Never Read": [
+      1,
+      6,
+      7,
+      8,
+      10,
+      12
+    ],
+    "Organized": [
+      3,
+      9,
+      11,
+      12
+    ],
+    "Recently Added": [
+      1,
+      2,
+      4,
+      6,
+      9,
+      11
+    ],
+    "To Be Imported": [
+      6
+    ],
+    "Unscraped": [
+      4,
+      5,
+      8
+    ]
+  }
+}

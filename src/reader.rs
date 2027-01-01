@@ -40,6 +40,11 @@ impl Book {
         let i = self.place.page;
         i..(i + if self.place.spread && i > 0 { 2 } else { 1 }).min(self.count)
     }
+    fn display_order(&self, range: std::ops::Range<usize>) -> Vec<usize> {
+        let mut pages: Vec<_> = range.collect();
+        if self.place.manga { pages.reverse(); }
+        pages
+    }
     fn turn(&self, right: bool) -> usize {
         let p = &self.place;
         if right != p.manga {
@@ -67,14 +72,17 @@ pub(super) fn open_window(
         .upgrade()
         .and_then(|v| v.read(cx).db.reader_size())
         .unwrap_or((760, 1000, false));
+    let origin = owner.upgrade().and_then(|v| v.read(cx).db.window_origin(true));
+    let (placement, display_id) = restored_bounds(saved, (520,380), origin, cx);
     let options = WindowOptions {
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(book.name.clone().into()),
             appears_transparent: true,
             ..Default::default()
         }),
         window_min_size: Some(size(px(520.), px(380.))),
-        window_bounds: Some(restored_bounds(saved, (520, 380), cx)),
+        window_bounds: Some(placement),
         ..Default::default()
     };
     gpui_kit::open_window(options, cx, move |w, cx| {
@@ -110,6 +118,8 @@ pub(super) struct Reader {
     note: String,
     zoom: f32,
     scroll: ScrollHandle,
+    page_bar: navigation::Rail,
+    strip_bar: navigation::Rail,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     menu: bool,
     hidden: bool,
@@ -144,6 +154,8 @@ impl Reader {
             note: String::new(),
             zoom: 1.,
             scroll: ScrollHandle::new(),
+            page_bar: Default::default(),
+            strip_bar: Default::default(),
             drag: None,
             menu: false,
             hidden: false,
@@ -382,20 +394,8 @@ impl Reader {
         if detached && w.is_fullscreen() {
             return;
         }
-        let bounds = if detached {
-            w.window_bounds()
-        } else {
-            self.initial
-        };
-        let size = bounds.get_bounds().size;
-        let width = f32::from(size.width).round() as u32;
-        let height = f32::from(size.height).round() as u32;
-        let max = matches!(bounds, WindowBounds::Maximized(_));
-        let result = if detached {
-            db.save_reader_size(width, height, max)
-        } else {
-            db.save_window_size(width, height, max)
-        };
+        let bounds = if w.is_fullscreen() { self.initial } else { w.window_bounds() };
+        let result = save_geometry(db, detached, w, bounds, cx);
         if let Err(e) = result {
             eprintln!("Could not save window size: {e}");
         }
@@ -471,13 +471,7 @@ impl Reader {
             if let Some(handle) = self.library_window {
                 let _ = handle.update(cx, |_, main, cx| {
                     if let Some(owner) = self.parent.as_ref().and_then(|p| p.upgrade()) {
-                        let bounds = main.window_bounds();
-                        let size = bounds.get_bounds().size;
-                        let _ = owner.read(cx).db.save_window_size(
-                            f32::from(size.width) as u32,
-                            f32::from(size.height) as u32,
-                            matches!(bounds, WindowBounds::Maximized(_)),
-                        );
+                        let _ = save_geometry(&owner.read(cx).db, false, main, main.window_bounds(), cx);
                     }
                 });
             }
@@ -600,23 +594,19 @@ impl Reader {
         cx: &Context<Self>,
     ) -> impl IntoElement + Styled {
         let key = k.to_string();
-        let (bg, ink, hover) = if self.closing {
+        let (bg, ink, hover) = if on {
             let theme = self.theme(cx);
-            if on {
-                (
-                    theme.accent,
-                    if appearance::luminance(theme.accent) > 0.18 {
-                        0x101216
-                    } else {
-                        0xffffff
-                    },
-                    appearance::mix(theme.accent, theme.ink, 10),
-                )
+            let ink = if appearance::luminance(theme.accent) > 0.18 {
+                0x101216
             } else {
-                (theme.bg, theme.ink, theme.tint)
-            }
+                0xffffff
+            };
+            (theme.accent, ink, appearance::mix(theme.accent, theme.ink, 10))
+        } else if self.closing {
+            let theme = self.theme(cx);
+            (theme.bg, theme.ink, theme.tint)
         } else {
-            (if on { 0x315c91 } else { 0x292e36 }, 0xf5f7fa, 0x414b5c)
+            (0x292e36, 0xf5f7fa, 0x414b5c)
         };
         row()
             .id(SharedString::from(format!("reader-{k}")))
@@ -643,6 +633,10 @@ impl Render for Reader {
             .bg(rgb(0x101216))
             .font_family("Inter")
             .track_focus(&self.focus)
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|s, _, w, cx| { cx.stop_propagation(); s.command("pageup",w,cx); }))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|s, _, w, cx| { cx.stop_propagation(); s.command("pagedown",w,cx); }))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if e.is_held
                     && !matches!(e.keystroke.key.as_str(), "left" | "right" | "+" | "-" | "=")
@@ -738,7 +732,7 @@ impl Render for Reader {
                 } else {
                     "Fullscreen"
                 },
-                false,
+                w.is_fullscreen(),
                 cx,
             ));
             let top = row()
@@ -779,10 +773,7 @@ impl Render for Reader {
         } else {
             f32::from(w.viewport_size().height) - 98.
         };
-        let mut order = range.clone().collect::<Vec<_>>();
-        if p.manga {
-            order.reverse();
-        }
+        let order = b.display_order(range.clone());
         let aspect = order
             .iter()
             .map(|n| self.pages.get(n).map_or(0.65, |v| v.aspect))
@@ -848,10 +839,22 @@ impl Render for Reader {
                     cx.notify();
                 } else if s.book.place.continuous {
                     s.follow_scroll(w, cx);
-                } else if s.scroll.max_offset().y <= px(0.) && s.scroll.max_offset().x <= px(0.) {
-                    let next = s.book.turn((delta < 0.) != s.book.place.manga);
+                } else {
+                    let vertical = match e.delta {
+                        ScrollDelta::Lines(v) => v.y,
+                        ScrollDelta::Pixels(v) => f32::from(v.y),
+                    };
+                    // Let the viewport pan until a new vertical gesture starts at an edge.
+                    if vertical == 0. || vertical.abs() < delta.abs() { return; }
+                    let down = vertical < 0.;
+                    let top = -s.scroll.offset().y;
+                    if (down && top + px(1.) < s.scroll.max_offset().y) || (!down && top > px(1.)) {
+                        return;
+                    }
+                    let next = s.book.turn(down != s.book.place.manga);
                     if next != s.book.place.page {
                         s.go(next, cx);
+                        if !down { s.scroll.scroll_to_bottom(); }
                     }
                     cx.stop_propagation();
                     cx.notify();
@@ -916,8 +919,30 @@ impl Render for Reader {
         viewport = viewport
             .child(arrow(false))
             .child(canvas)
-            .child(arrow(true));
+            .child(arrow(true))
+            .child(self.page_bar.horizontal(self.scroll.clone(), self.theme(cx)));
         root = root.child(viewport);
+        if !self.hidden || self.menu {
+            let accent = self.theme(cx).accent;
+            let track = if appearance::luminance(accent) < 0.18 {
+                0x929ca9
+            } else {
+                0x373e48
+            };
+            root = root.child(
+                div()
+                    .h(px(2.))
+                    .flex_shrink_0()
+                    .w_full()
+                    .bg(rgb(track))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(range.end as f32 / b.count as f32))
+                            .bg(rgb(accent)),
+                    ),
+            );
+        }
         if self.menu {
             let slots = (((f32::from(w.viewport_size().width) - 106.) / 84.).floor() as usize)
                 .clamp(1, b.count);
@@ -934,7 +959,14 @@ impl Render for Reader {
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden();
-            for n in self.strip..(self.strip + self.slots).min(b.count) {
+            // Keep the page number legible on the fixed charcoal drawer.
+            let accent = self.theme(cx).accent;
+            let highlight = (0..=100)
+                .step_by(5)
+                .map(|t| appearance::mix(accent, 0xffffff, t))
+                .find(|&color| appearance::luminance(color) >= 0.31)
+                .unwrap_or(0xffffff);
+            for n in b.display_order(self.strip..(self.strip + self.slots).min(b.count)) {
                 let active = range.contains(&n);
                 let mark = if p.bookmarks.contains(&n) { "★ " } else { "" };
                 let mut frame = row()
@@ -944,7 +976,7 @@ impl Render for Reader {
                     .w_full()
                     .h(px(if active { 110. } else { 94. }))
                     .border_2()
-                    .border_color(rgb(if active { 0x96c9ff } else { 0x353c47 }))
+                    .border_color(rgb(if active { highlight } else { 0x46515f }))
                     .bg(rgb(0x20242b));
                 frame = match self.thumbs.get(&n) {
                     Some(Some(image)) => frame.child(
@@ -972,7 +1004,7 @@ impl Render for Reader {
                         .child(title(
                             format!("{mark}{}", n + 1),
                             12.,
-                            if active { 0x96c9ff } else { 0xc1cad5 },
+                            if active { highlight } else { 0xc1cad5 },
                         ))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.go(n, cx);
@@ -982,16 +1014,18 @@ impl Render for Reader {
             }
             root = root.child(
                 row()
-                    .id("page-jump")
+                    .id("page-jump").test_support()
                     .px_2()
                     .py_1()
                     .flex_shrink_0()
-                    .bg(rgb(0x14181e))
+                    .bg(rgb(0x282f39))
+                    .border_t_1()
+                    .border_color(rgb(0x566272))
                     .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
                         let dy = wheel(e);
                         if dy != 0. {
                             s.browse(
-                                if dy > 0. {
+                                if (dy > 0.) != s.book.place.manga {
                                     s.strip.saturating_sub(1)
                                 } else {
                                     s.strip + 1
@@ -1002,10 +1036,20 @@ impl Render for Reader {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(self.button("earlier", "‹", false, cx).w(px(32.)))
+                    .child(self.button(if p.manga { "later" } else { "earlier" }, "‹", false, cx).w(px(32.)))
                     .child(list)
-                    .child(self.button("later", "›", false, cx).w(px(32.))),
+                    .child(self.button(if p.manga { "earlier" } else { "later" }, "›", false, cx).w(px(32.))),
             );
+            if slots < b.count {
+                let last = b.count - slots;
+                let start = if p.manga { last.saturating_sub(self.strip) } else { self.strip };
+                root = root.child(div().relative().w_full().h(px(13.)).flex_shrink_0().bg(rgb(0x282f39))
+                    .child(self.strip_bar.strip(self.theme(cx), start, slots, b.count, true,
+                        cx.listener(move |s, index, w, cx| {
+                            let start = if s.book.place.manga { last.saturating_sub(*index) } else { *index };
+                            s.browse(start, w, cx);
+                        }))));
+            }
         }
         if !self.note.is_empty() {
             root = root.child(label(self.note.clone(), 13., 0xffb195));
@@ -1035,23 +1079,9 @@ impl Render for Reader {
                 .child(self.button("+", "+", false, cx))
                 .child(self.button("d", "Two Pages", p.spread, cx))
                 .child(self.button("c", "Continuous", p.continuous, cx))
-                .child(self.button("m", "Right to Left", p.manga, cx))
+                .child(self.button("m", "Manga Mode", p.manga, cx))
                 .child(self.button("h", "Hide Controls", false, cx));
-            root = root
-                .child(
-                    div()
-                        .h(px(2.))
-                        .flex_shrink_0()
-                        .w_full()
-                        .bg(rgb(0x373e48))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(range.end as f32 / b.count as f32))
-                                .bg(rgb(0x88bff8)),
-                        ),
-                )
-                .child(controls);
+            root = root.child(controls);
         } else {
             root = root.child(row().justify_center().child(self.button(
                 "h",
@@ -1147,6 +1177,10 @@ mod tests {
             assert!(v.read(cx).shortcuts);
             w.click("keys-done", cx);
             assert!(!v.read(cx).shortcuts);
+            crate::navigation::side_button(true,w,cx);
+            assert_eq!(v.read(cx).book.place.page, 1);
+            crate::navigation::side_button(false,w,cx);
+            assert_eq!(v.read(cx).book.place.page, 0);
             w.click("reader-right", cx);
             assert_eq!(v.read(cx).book.place.page, 1);
             w.press("left", cx);
@@ -1159,6 +1193,11 @@ mod tests {
             w.click("reader-m", cx);
             w.press("left", cx);
             assert_eq!(v.read(cx).book.range(), 5..6);
+            crate::navigation::side_button(false,w,cx);
+            assert_eq!(v.read(cx).book.range(),3..5);
+            assert_eq!(v.read(cx).book.display_order(3..5),vec![4,3]);
+            crate::navigation::side_button(true,w,cx);
+            assert_eq!(v.read(cx).book.range(),5..6);
             w.click("reader-b", cx);
             assert!(v.read(cx).book.place.bookmarks.contains(&5));
             w.click("reader-menu", cx);
@@ -1184,6 +1223,21 @@ mod tests {
             );
             assert!((v.read(cx).zoom - 1.).abs() < 0.01);
             w.change_modifiers(Default::default(), cx);
+            w.click("reader-d",cx);
+            v.update(cx, |s,cx| { s.zoom = 2.; cx.notify(); });
+            w.render_frame(cx);
+            assert!(v.read(cx).scroll.max_offset().y > px(0.));
+            let down = || gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -1.));
+            w.scroll("reader-page",down(),cx);
+            assert_eq!(v.read(cx).book.place.page,2);
+            v.read(cx).scroll.scroll_to_bottom();
+            v.update(cx, |_,cx| cx.notify());
+            w.render_frame(cx);
+            w.scroll("reader-page",down(),cx);
+            assert_eq!(v.read(cx).book.place.page,3);
+            assert_eq!(v.read(cx).zoom,2.);
+            w.scroll("reader-page",gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.,1.)),cx);
+            assert_eq!(v.read(cx).book.place.page,2);
             w.click("reader-c", cx);
             assert!(v.read(cx).book.place.continuous);
             assert!(!v.read(cx).book.place.spread);
@@ -1195,7 +1249,20 @@ mod tests {
             w.click("reader-menu", cx);
             w.click("reader-later", cx);
             assert!(v.read(cx).strip > 0);
-            w.click("reader-earlier", cx);
+            w.render_frame(cx);
+            crate::navigation::drag_right(v.read(cx).strip_bar.clone(),w,cx);
+            assert_eq!(v.read(cx).strip, 0);
+            w.scroll("page-jump", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., 1.)), cx);
+            assert_eq!(v.read(cx).strip,1);
+            w.press("m", cx);
+            w.render_frame(cx);
+            crate::navigation::drag_right(v.read(cx).strip_bar.clone(),w,cx);
+            assert_eq!(v.read(cx).strip + v.read(cx).slots, 44);
+            while v.read(cx).strip > 0 {
+                let before = v.read(cx).strip;
+                w.click("reader-earlier", cx);
+                assert!(v.read(cx).strip < before);
+            }
             w.click("reader-goto-0", cx);
             assert_eq!(v.read(cx).book.place.page, 0);
         })

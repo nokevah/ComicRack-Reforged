@@ -2,6 +2,10 @@ use super::*;
 use gpui_kit::component::checkbox::Checkbox;
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 type Key = (i64, String);
+pub(super) enum PanTarget {
+    Scroll(ScrollHandle),
+    Strip { position: f32, last: usize, stride: f32 },
+}
 #[derive(Default)]
 pub(super) struct Interaction {
     pub context: Option<String>,
@@ -18,8 +22,14 @@ pub(super) struct Interaction {
     pub disk: bool,
     pub skip: bool,
     pub removed: Vec<(i64, String, i64, bool)>,
-    pub bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    pub bounds: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
     pub start: Option<Point<Pixels>>,
+    pub pan: Option<(Point<Pixels>, PanTarget)>,
+    pub held_pan: bool,
+    pan_timer: Option<Task<()>>,
+    pub start_offset: Pixels,
+    pub pointer: Point<Pixels>,
+    ticking: bool,
     pub rect: Option<Bounds<Pixels>>,
     base: HashSet<Key>,
     pub suppress: bool,
@@ -301,14 +311,15 @@ impl Library {
         w.focus(&self.grid_focus, cx);
         cx.notify();
     }
-    pub(super) fn drag_grid(&self, grid: Div, cx: &Context<Self>) -> Div {
+    pub(super) fn drag_grid(&self, grid: Div, first: usize, cx: &Context<Self>) -> Div {
         let bounds = self.ui.bounds.clone();
-        grid.on_children_prepainted(move |rects, _, _| *bounds.borrow_mut() = rects)
+        grid.on_children_prepainted(move |rects, _, _| bounds.borrow_mut().extend((first..).zip(rects)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     s.ui.suppress = false;
                     s.ui.start = Some(e.position);
+                    s.ui.start_offset = s.grid_scroll.0.borrow().base_handle.offset().y;
                     s.ui.rect = None;
                     s.ui.base = if e.modifiers.control {
                         s.smart.chosen.clone()
@@ -320,32 +331,150 @@ impl Library {
                 }),
             )
     }
+    pub(super) fn pan_listener(handle: ScrollHandle, cx: &Context<Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+            let limit = handle.max_offset();
+            if limit.x > px(0.) || limit.y > px(0.) {
+                s.start_pan(e.position, PanTarget::Scroll(handle.clone()), w, cx);
+            }
+        })
+    }
+
+    pub(super) fn start_pan(&mut self, at: Point<Pixels>, target: PanTarget, w: &mut Window, cx: &mut Context<Self>) {
+        self.end_drag(cx);
+        cx.stop_propagation();
+        self.ui.pan = Some((at, target));
+        self.ui.pointer = at;
+        self.ui.held_pan = false;
+        w.focus(&self.grid_focus, cx);
+        self.ui.pan_timer = Some(cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                if !matches!(view.update(cx, |s,cx| s.pan_tick(cx)), Ok(true)) { break; }
+            }
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn pan_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((origin, target)) = self.ui.pan.as_mut() else { return false };
+        let distance = self.ui.pointer - *origin;
+        let speed = |d: Pixels| {
+            let d = f32::from(d);
+            let amount = (d.abs() - 8.).max(0.);
+            px(d.signum() * (amount * (0.075 + amount * 0.00065)).min(180.))
+        };
+        let handle = match target {
+            PanTarget::Scroll(handle) => handle,
+            PanTarget::Strip { position, last, stride } => {
+                // The issue strip advances by whole covers. Keep fractional motion between ticks.
+                let old = position.round() as usize;
+                *position = (*position + f32::from(speed(distance.x)) / *stride).clamp(0., *last as f32);
+                let next = position.round() as usize;
+                if next != old {
+                    self.ui.issue.strip = Some(next);
+                    cx.notify();
+                }
+                return true;
+            }
+        };
+        let old = handle.offset();
+        let limit = handle.max_offset();
+        let next = point(
+            (old.x - speed(distance.x)).clamp(-limit.x, px(0.)),
+            (old.y - speed(distance.y)).clamp(-limit.y, px(0.)),
+        );
+        if old != next {
+            handle.set_offset(next);
+            cx.notify();
+        }
+        true
+    }
+
+    pub(super) fn release_pan(&mut self, cx: &mut Context<Self>) {
+        // A stationary middle click latches. A held drag ends on release.
+        if self.ui.held_pan && self.ui.pan.take().is_some() { cx.notify(); }
+    }
+
     pub(super) fn drag_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if let Some((origin, _)) = &self.ui.pan {
+            cx.notify();
+            self.ui.pointer = e.position;
+            let d = e.position - *origin;
+            if e.pressed_button == Some(MouseButton::Middle) && d.x.abs().max(d.y.abs()) > px(8.) {
+                self.ui.held_pan = true;
+            }
+            return;
+        }
         let Some(a) = self.ui.start else { return };
         if e.pressed_button != Some(MouseButton::Left) {
             self.end_drag(cx);
             return;
         }
-        let b = e.position;
-        let dx = (a.x - b.x).abs();
-        let dy = (a.y - b.y).abs();
-        if self.ui.rect.is_none() && dx.max(dy) < px(5.) {
-            return;
+        let d = e.position - a;
+        if self.ui.rect.is_none() && d.x.abs().max(d.y.abs()) < px(5.) { return; }
+        self.ui.pointer = e.position;
+        self.drag_update(false, cx);
+        if !self.ui.ticking {
+            self.ui.ticking = true;
+            cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                    if !matches!(view.update(cx, |s, cx| {
+                        if s.ui.start.is_none() || s.ui.rect.is_none() {
+                            s.ui.ticking = false;
+                            return false;
+                        }
+                        s.drag_update(true, cx);
+                        true
+                    }), Ok(true)) { break; }
+                }
+            }).detach();
         }
+    }
+
+    pub(super) fn drag_update(&mut self, tick: bool, cx: &mut Context<Self>) {
+        let Some(mut a) = self.ui.start else { return };
+        let mut b = self.ui.pointer;
+        let state = self.grid_scroll.0.borrow();
+        let handle = &state.base_handle;
+        let viewport = handle.bounds();
+        let Some(layout) = state.last_item_size.as_ref() else { return };
+        let cols = self.grid_columns;
+        let rows = self.smart.order.len().div_ceil(cols);
+        if rows == 0 { return; }
+        let pitch = layout.contents.height / rows as f32;
+        if pitch <= px(0.) { return; }
+        let mut offset = handle.offset().y;
+        if tick {
+            let step = selection_speed(viewport.top() - b.y) - selection_speed(b.y - viewport.bottom());
+            let next = (offset + step).clamp(-handle.max_offset().y, px(0.));
+            if offset == next { return; }
+            offset = next;
+            handle.set_offset(point(px(0.), offset));
+        }
+        // Keep the origin in content coordinates even after its row is recycled.
+        a.y += offset - self.ui.start_offset;
+        b.y = b.y.clamp(viewport.top(), viewport.bottom());
         let rect = Bounds::new(
             point(a.x.min(b.x), a.y.min(b.y)),
-            size(dx.max(px(1.)), dy.max(px(1.))),
+            size((a.x-b.x).abs().max(px(1.)), (a.y-b.y).abs().max(px(1.))),
         );
-        self.ui.rect = Some(rect);
+        self.ui.rect = Some(rect.intersect(&viewport));
         self.ui.suppress = true;
         self.smart.clear();
         self.smart.chosen.clone_from(&self.ui.base);
-        for (&i, bounds) in self.smart.order.iter().zip(self.ui.bounds.borrow().iter()) {
-            if rect.intersects(bounds) {
+        let y = viewport.top() + offset;
+        let first = ((rect.top() - y) / pitch).floor() as usize;
+        let last = (((rect.bottom() - y) / pitch).floor() as usize).min(rows - 1);
+        let cells = self.ui.bounds.borrow();
+        for &(pos, mut bounds) in cells.iter().take(cols) {
+            for row in first..=last {
+                bounds.origin.y = y + pitch * row as f32;
+                if !rect.intersects(&bounds) { continue; }
+                let Some(&i) = self.smart.order.get(row * cols + pos % cols) else { continue };
                 let book = &self.books[i];
-                self.smart
-                    .chosen
-                    .insert((book["id"].as_i64().unwrap(), text(book, "stamp").into()));
+                self.smart.chosen.insert((book["id"].as_i64().unwrap(), text(book, "stamp").into()));
             }
         }
         cx.notify()
@@ -357,4 +486,24 @@ impl Library {
             cx.notify()
         }
     }
+}
+
+// Distance is signed and grows outward. Keep fine control in the 32 px
+// edge band, then ramp up even in a maximized window with little space below.
+fn selection_speed(distance: Pixels) -> Pixels {
+    let d = f32::from(distance);
+    let speed = if d <= 0. {
+        24. * (1. + d / 32.).max(0.).powi(2)
+    } else {
+        24. + d * 1.25
+    };
+    px(speed.min(144.))
+}
+
+#[core::prelude::v1::test]
+fn drag_scroll_accelerates_outside_viewport() {
+    assert_eq!(selection_speed(px(-33.)), px(0.));
+    let steps = [-32., -16., 0., 10., 32., 64., 96.].map(|d| selection_speed(px(d)));
+    assert!(steps.windows(2).all(|w| w[1] > w[0]));
+    assert_eq!(selection_speed(px(500.)), px(144.));
 }

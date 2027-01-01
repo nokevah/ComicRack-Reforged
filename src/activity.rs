@@ -185,6 +185,12 @@ impl Library {
                     .child(div().flex_1())
                     .child(self.button("dismiss", "activity", "", Some(IconName::X), false, cx)),
             );
+        let failures = self.db.metadata_failures();
+        if failures > 0 {
+            panel = panel.child(row().flex_shrink_0()
+                .child(label(format!("{failures} CBZ writes failed"), 13., p.ink))
+                .child(self.button("retry-metadata", "retry-metadata", "Retry writes", None, false, cx)));
+        }
         if let Some(task) = &self.running {
             let mut live = col().gap_1().flex_shrink_0().child(
                 row()
@@ -568,7 +574,7 @@ impl Library {
             panel = panel.child(
                 row()
                     .child(
-                        img(self.images[i].clone())
+                        img(self.cover_image(i))
                             .w(px(74.))
                             .h(px(112.))
                             .object_fit(ObjectFit::Contain),

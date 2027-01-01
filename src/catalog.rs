@@ -116,6 +116,42 @@ pub(crate) fn fingerprint(p: &Path) -> Result<String> {
         m.modified()?.duration_since(UNIX_EPOCH)?.as_nanos()
     ))
 }
+fn overlap(a: &Path, b: &Path) -> bool {
+    let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let (a,b) = (fold(a),fold(b));
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
+fn validate_library(path: &Path) -> Result<()> {
+    use std::path::{Component, Prefix};
+    ensure!(path.is_absolute() && path.parent().is_some() && path.to_str().is_some(),
+        "Select a library folder, not a drive root");
+    for c in path.components() {
+        match c {
+            Component::Prefix(p) if matches!(p.kind(), Prefix::Disk(_) | Prefix::UNC(_, _)) => (),
+            Component::RootDir | Component::Normal(_) => (),
+            _ => bail!("Unsupported library path"),
+        }
+    }
+    for p in path.ancestors().filter(|p| p.parent().is_some()) {
+        ensure!(p.is_dir() && is_private_path(p)?, "Location offline or linked. Reconnect the library before scanning.");
+    }
+    Ok(())
+}
+
+fn archive_digest(path: &Path) -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 { break; }
+        hash.update(&buf[..n]);
+    }
+    Ok(hash.finalize().to_vec())
+}
 fn pool(workers: usize) -> Result<rayon::ThreadPool> {
     Ok(rayon::ThreadPoolBuilder::new()
         .num_threads(workers.clamp(1, 6))
@@ -181,95 +217,275 @@ impl Store {
             .0
             .query_row("SELECT cover FROM files WHERE book=?1", [id], |r| r.get(0))?)
     }
+    pub fn library_locations(&self) -> Result<Vec<PathBuf>> {
+        let raw: String = self.0.query_row(
+            "SELECT coalesce((SELECT value FROM settings WHERE key='library_locations'),'[]')",
+            [], |r| r.get(0),
+        )?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    pub fn keep_current_location(&self, keep: bool) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        let root = self.folder()?;
+        let mut locations = self.library_locations()?;
+        locations.retain(|p| p != &root);
+        if keep {
+            Self::import_path(&root)?;
+            ensure!(self.0.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='scan_folder')",
+                [], |r| r.get::<_, bool>(0))?, "Scan this folder first");
+            locations.push(root);
+        }
+        tx.execute("INSERT OR REPLACE INTO settings VALUES('library_locations',?1)",
+            [serde_json::to_string(&locations)?])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // File operations and publisher rules belong to the current import folder.
+    pub fn inactive_books(&self) -> Result<std::collections::HashSet<i64>> {
+        let root = self.folder()?;
+        let mut ids = std::collections::HashSet::new();
+        if self.library_locations()?.iter().any(|p| p != &root) {
+            let mut stmt = self.0.prepare("SELECT book,path FROM files WHERE visible IN (1,2)")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                if !Path::new(&row.get::<_, String>(1)?).starts_with(&root) {
+                    ids.insert(row.get(0)?);
+                }
+            }
+        }
+        Ok(ids)
+    }
+
     pub fn scan(&self, choice: Option<&Path>, report: &Progress) -> Result<Value> {
-        let start = Instant::now();
         let root = approved(choice.unwrap_or(&self.folder()?))?;
-        let paths=self.import_files(&root)?;
-        let same_root = root == self.folder()?;
-        let known: HashMap<String, (i64, String)> = self
-            .0
-            .prepare("SELECT path,book,stamp FROM files WHERE length(cover)>0")?
-            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
-            .collect::<rusqlite::Result<_>>()?;
+        self.scan_root(root, false, report)
+    }
+
+    // Only the explicit library picker uses this route. Never set the import
+    // folder to an external path or grant file operations on a library.
+    pub fn scan_library(&self, root: &Path, report: &Progress) -> Result<Value> {
+        validate_library(root)?;
+        let inbox = self.folder()?;
+        ensure!(!overlap(root, &data()?.join("Inbox")) || self.library_locations()?.contains(&root.to_owned()),
+            "For Inbox folders use Choose Folder and Keep import folder in Library");
+        ensure!(!overlap(root, &inbox), "Choose a folder separate from the import folder");
+        self.scan_root(root.to_owned(), true, report)
+    }
+
+    fn scan_root(&self, root: PathBuf, library: bool, report: &Progress) -> Result<Value> {
+        let start = Instant::now();
+        let locations = self.library_locations()?;
+        let previous = self.folder()?;
+
+        for other in locations.iter().filter(|p| *p != &root) {
+
+            ensure!(!overlap(&root, other),
+                "This folder overlaps a saved location. Unpin {} first.", other.display());
+        }
+        let paths = self.import_files(&root)?;
+        let mut known = HashMap::new();
+        let mut hide = Vec::new();
+        {
+            let mut stmt = self.0.prepare(
+                "SELECT f.path,f.book,f.stamp,length(f.cover),f.visible,json_extract(b.data,'$.relative'),i.book IS NOT NULL
+                 FROM files f JOIN books b ON b.id=f.book LEFT JOIN archive_identity i ON i.book=f.book AND i.stamp=f.stamp")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                let id: i64 = row.get(1)?;
+                let path = Path::new(&key);
+                let visible = matches!(row.get::<_, i64>(4)?, 1 | 2);
+                if let Ok(relative) = path.strip_prefix(&root) {
+                    if visible && paths.binary_search_by(|p| p.as_path().cmp(path)).is_err() {
+                        ensure!(!locations.contains(&root), "Saved library files are missing. Reconnect or relink the folder before rescanning. No changes saved.");
+                        hide.push(id);
+                    }
+                    let reusable = row.get::<_, i64>(3)? > 0
+                        && row.get::<_, Option<String>>(5)?.as_deref().map(Path::new) == Some(relative);
+                    known.insert(key, (id, row.get::<_, String>(2)?, reusable, row.get::<_, bool>(6)?));
+                } else if !library && visible && !locations.iter().any(|p| path.starts_with(p)) {
+                    hide.push(id);
+                }
+            }
+        }
         let done = std::sync::atomic::AtomicUsize::new(0);
-        let items = pool(4)?.install(|| {
-            paths
-                .par_iter()
-                .map(|p| {
-                    let result = (|| -> Result<_> {
-                        let stamp = fingerprint(p)?;
-                        if same_root
-                            && known
-                                .get(p.to_str().context("Non-Unicode path")?)
-                                .is_some_and(|(_, s)| s == &stamp)
-                        {
-                            return Ok(None);
-                        }
-                        let (book, thumb) = archive::inspect(p, p.strip_prefix(&root)?)?;
-                        ensure!(fingerprint(p)? == stamp, "Changed during scan");
-                        let hash = crate::vine::bits(&thumb)?;
-                        Ok(Some((book, thumb, stamp, hash)))
-                    })();
-                    report(
-                        done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
-                        paths.len(),
-                        &p.file_name().unwrap().to_string_lossy(),
-                    );
-                    result
-                })
-                .collect::<Vec<_>>()
-        });
         let mut errors = vec![];
         let mut cached = 0;
         let mut indexed = 0;
         let tx = self.0.unchecked_transaction()?;
-        tx.execute("UPDATE files SET visible=0 WHERE visible IN (1,2)", [])?;
-        for (path, result) in paths.iter().zip(items) {
-            let key = path.to_string_lossy();
-            match result {
-                Ok(None) => {
-                    cached += 1;
-                    ensure!(
-                        tx.execute("UPDATE files SET visible=1 WHERE path=?1", [key.as_ref()])?
-                            == 1,
-                        "Concurrent scan"
-                    );
-                }
-                Ok(Some((book, thumb, stamp, hash))) => {
-                    let value = book.to_string();
-                    let id = if let Some((id, _)) = known.get(key.as_ref()) {
-                        tx.execute("UPDATE books SET data=?1 WHERE id=?2", params![value, id])?;
-                        *id
-                    } else {
-                        tx.execute("INSERT INTO books(data) VALUES(?1)", [value])?;
-                        tx.last_insert_rowid()
-                    };
-                    tx.execute("INSERT INTO files(path,book,stamp,cover,visible) VALUES(?1,?2,?3,?4,1) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,cover=excluded.cover,visible=1",params![key,id,stamp,thumb])?;
-                    tx.execute(
-                        "INSERT OR REPLACE INTO cover_hash VALUES(?1,?2)",
-                        params![format!("local:{id}:{stamp}"), hash],
-                    )?;
-                    indexed += 1;
-                }
-                Err(e) => errors.push(format!("{}: {e:#}", path.display())),
+        ensure!(locations == self.library_locations()? && previous == self.folder()?,
+            "Locations changed during scan. Please scan again.");
+        {
+            let mut clear = tx.prepare("UPDATE files SET visible=0 WHERE book=?1")?;
+            for id in hide {
+                clear.execute([id])?;
             }
         }
+        let workers = pool(4)?;
+        for batch in paths.chunks(128) {
+            let items = workers.install(|| {
+                batch
+                    .par_iter()
+                    .map(|p| {
+                        let result = (|| -> Result<_> {
+                            let stamp = fingerprint(p)?;
+                            if known
+                                    .get(p.to_str().context("Non-Unicode path")?)
+                                    .is_some_and(|(_, s, reusable, _)| *reusable && s == &stamp)
+                            {
+                                return Ok(None);
+                            }
+                            let (book, thumb) = archive::inspect(p, p.strip_prefix(&root)?)?;
+                            let digest = archive_digest(p)?;
+                            ensure!(fingerprint(p)? == stamp, "Changed during scan");
+                            let hash = crate::vine::bits(&thumb)?;
+                            Ok(Some((book, thumb, stamp, hash, digest)))
+                        })();
+                        report(
+                            done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+                            paths.len(),
+                            &p.file_name().unwrap().to_string_lossy(),
+                        );
+                        result
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for (path, result) in batch.iter().zip(items) {
+                let key = path.to_string_lossy();
+                match result {
+                    Ok(None) => {
+                        // Backfill identities without replacing organized or edited book data.
+                        if let Some((id, stamp, _, false)) = known.get(key.as_ref()) {
+                            let digest = archive_digest(path)?;
+                            ensure!(fingerprint(path)? == *stamp, "Changed during scan");
+                            tx.execute("INSERT OR REPLACE INTO archive_identity VALUES(?1,?2,?3)", params![id,stamp,digest])?;
+                        }
+                        cached += 1;
+                        ensure!(
+                            tx.execute("UPDATE files SET visible=1 WHERE path=?1", [key.as_ref()])?
+                                == 1,
+                            "Concurrent scan"
+                        );
+                    }
+                    Ok(Some((book, thumb, stamp, hash, digest))) => {
+                        let value = book.to_string();
+                        let id = if let Some((id, _, _, _)) = known.get(key.as_ref()) {
+                            tx.execute("UPDATE books SET data=?1 WHERE id=?2", params![value, id])?;
+                            *id
+                        } else {
+                            tx.execute("INSERT INTO books(data) VALUES(?1)", [value])?;
+                            tx.last_insert_rowid()
+                        };
+                        tx.execute("INSERT INTO files(path,book,stamp,cover,visible) VALUES(?1,?2,?3,?4,1) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,cover=excluded.cover,visible=1",params![key,id,stamp,thumb])?;
+                        tx.execute(
+                            "INSERT OR REPLACE INTO cover_hash VALUES(?1,?2)",
+                            params![format!("local:{id}:{stamp}"), hash],
+                        )?;
+                        tx.execute("INSERT OR REPLACE INTO archive_identity VALUES(?1,?2,?3)", params![id,stamp,digest])?;
+                        indexed += 1;
+                    }
+                    Err(e) => errors.push(format!("{}: {e:#}", path.display())),
+                }
+            }
+        }
+        ensure!(root.is_dir(), "Folder disconnected during scan");
+        ensure!(!locations.contains(&root) || errors.is_empty(), "Saved location scan failed. No changes saved. {}", errors.first().cloned().unwrap_or_default());
         ensure!(
             paths.is_empty() || indexed + cached > 0,
             "Nothing readable: {}",
             errors.join(", ")
         );
-        tx.execute(
-            "INSERT OR REPLACE INTO settings VALUES('scan_folder',?1)",
-            [root.to_string_lossy().as_ref()],
-        )?;
-        let removed=tx.execute("UPDATE files SET visible=0 WHERE visible=1 AND EXISTS(SELECT 1 FROM removed_books r WHERE r.book=files.book AND r.stamp=files.stamp)",[])?;
-        let skipped = self.filter_scan()? + removed;
+        let skipped = if library {
+            ensure!(indexed + cached > 0, "No readable comics in this location");
+            let mut roots = locations;
+            if !roots.contains(&root) {
+                roots.push(root.clone());
+                tx.execute("INSERT OR REPLACE INTO settings VALUES('library_locations',?1)",
+                    [serde_json::to_string(&roots)?])?;
+            }
+            tx.execute("INSERT OR IGNORE INTO settings VALUES('scan_folder',?1)",
+                [previous.to_string_lossy().as_ref()])?;
+            tx.execute("UPDATE files SET visible=0 WHERE visible=1 AND EXISTS(SELECT 1 FROM removed_books r WHERE r.book=files.book AND r.stamp=files.stamp)",[])?
+        } else {
+            tx.execute("INSERT OR REPLACE INTO settings VALUES('scan_folder',?1)",
+                [root.to_string_lossy().as_ref()])?;
+            let removed = tx.execute("UPDATE files SET visible=0 WHERE visible=1 AND EXISTS(SELECT 1 FROM removed_books r WHERE r.book=files.book AND r.stamp=files.stamp)",[])?;
+            self.filter_scan()? + removed
+        };
         tx.commit()?;
         Ok(
             json!({"excluded":skipped,"indexed":indexed,"cached":cached,"errors":errors,"books":indexed+cached-skipped,"folder":root,"ms":start.elapsed().as_millis()}),
         )
     }
+    pub fn detach_library(&self, root: &Path) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        let mut roots = self.library_locations()?;
+        ensure!(roots.contains(&root.to_owned()) && root != self.folder()?, "Unpin the active import folder instead");
+        roots.retain(|r| r != root);
+        let mut stmt = tx.prepare("SELECT book,path FROM files WHERE visible IN (1,2)")?;
+        let ids = stmt.query_map([], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        for (id, path) in ids {
+            if Path::new(&path).starts_with(root) {
+                tx.execute("UPDATE files SET visible=0 WHERE book=?1", [id])?;
+            }
+        }
+        tx.execute("INSERT OR REPLACE INTO settings VALUES('library_locations',?1)",
+            [serde_json::to_string(&roots)?])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn relink_library(&self, old: &Path, new: &Path, report: &Progress) -> Result<Value> {
+        validate_library(new)?;
+        let mut roots = self.library_locations()?;
+        let slot = roots.iter().position(|r| r == old).context("Location no longer saved")?;
+        let active = self.folder()?;
+        ensure!(!overlap(new, &active) && !roots.iter().any(|p| overlap(p,new)),
+            "Pick a separate replacement folder");
+        ensure!(!overlap(new, &data()?.join("Inbox")) || old.starts_with(data()?.join("Inbox")),
+            "A read-only library cannot be moved into the working Inbox");
+        ensure!(old != active || Self::import_path(new).is_ok(),
+            "Switch to a separate import folder before relinking outside the Inbox");
+        let mut stmt = self.0.prepare("SELECT f.book,f.path,f.stamp,i.digest FROM files f
+            LEFT JOIN archive_identity i ON i.book=f.book AND i.stamp=f.stamp WHERE f.visible IN (1,2)")?;
+        let mut rows = stmt.query([])?;
+        let mut plan = Vec::new();
+        while let Some(row) = rows.next()? {
+            let src = PathBuf::from(row.get::<_,String>(1)?);
+            let Ok(rel) = src.strip_prefix(old) else { continue };
+            ensure!(rel.components().all(|c| matches!(c,std::path::Component::Normal(_))), "Invalid relative path");
+            let dst = new.join(rel);
+            plan.push((row.get::<_,i64>(0)?,src,dst,row.get::<_,String>(2)?,
+                row.get::<_,Option<Vec<u8>>>(3)?.context("Rescan the original location to establish file identities")?));
+        }
+        drop(rows);
+        drop(stmt);
+        ensure!(!plan.is_empty(), "No active files to relink");
+        for (n,(_,_,dst,stamp,digest)) in plan.iter().enumerate() {
+            validate_library(dst.parent().context("Missing parent")?)?;
+            ensure!(is_private_path(dst)? && fingerprint(dst)? == *stamp && archive_digest(dst)? == *digest,
+                "Replacement differs at {}. No files relinked.", dst.display());
+            report(n+1,plan.len(),&dst.file_name().unwrap().to_string_lossy());
+        }
+        let tx = self.0.unchecked_transaction()?;
+        ensure!(self.library_locations()? == roots && self.folder()? == active, "Locations changed");
+        for (id,src,dst,stamp,_) in &plan {
+            ensure!(fingerprint(dst)? == *stamp && tx.execute("UPDATE files SET path=?1 WHERE book=?2 AND path=?3 AND stamp=?4 AND visible IN (1,2)",
+                params![dst.to_string_lossy(),id,src.to_string_lossy(),stamp])? == 1, "File changed while relinking");
+        }
+        roots[slot] = new.to_owned();
+        tx.execute("INSERT OR REPLACE INTO settings VALUES('library_locations',?1)",[serde_json::to_string(&roots)?])?;
+        if old == active {
+            tx.execute("UPDATE settings SET value=?1 WHERE key='scan_folder'", [new.to_string_lossy().as_ref()])?;
+        }
+        tx.commit()?;
+        Ok(json!({"relinked":plan.len()}))
+    }
+
     pub fn export(&self, ids: &[i64], workers: usize, report: &Progress) -> Result<Value> {
         self.export_mode(ids, workers, report, true)
     }

@@ -1,6 +1,6 @@
 # Can Reforged replace ComicRack CE?
 
-**Not yet.** v0.7.0 is a test-library preview. ComicRack CE sets the minimum for what you can accomplish. Keep your original catalogue and files until the workflows you rely on have been verified.
+**Not yet.** v0.7.2 is a test-library preview. ComicRack CE sets the minimum for what you can accomplish. Keep your original catalogue and files until the workflows you rely on have been verified.
 
 Our starting reference is [ComicRack CE at 09f529a](https://github.com/maforget/ComicRackCE/tree/09f529a). Record differences against newer CE versions as we encounter them. This is a first inventory, not an exhaustive comparison. A missing row is an open question.
 

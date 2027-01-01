@@ -70,7 +70,7 @@ impl Library {
             Ok(run) => self.pass.run = Some(run),
             Err(err) => self.pass.error = Some(format!("Could not save review history. {err}")),
         }
-        self.pass.covers.insert(entry.book, self.images[i].clone());
+        self.pass.covers.insert(entry.book, self.cover_image(i));
         self.pass.entries.push(entry);
     }
     // The catalogue loads books in ID order. Sorting the grid only changes visible indices.
@@ -121,7 +121,7 @@ impl Library {
             }
             for e in &pass.entries {
                 if let Some(i) = self.current_entry(e) {
-                    pass.covers.insert(e.book, self.images[i].clone());
+                    pass.covers.insert(e.book, self.cover_image(i));
                 } else if let Ok(bytes) = self.db.review_cover(e) {
                     let kind = if bytes.starts_with(&[137, 80]) {
                         ImageFormat::Png

@@ -327,7 +327,7 @@ impl Store {
                         skipped += 1;
                         return Ok(());
                     }
-                    self.apply_file(b, &root, &dst, r.write)?;
+                    self.apply_file(b, &root, &dst, r.write, None)?;
                     written += usize::from(r.write);
                     moved += usize::from(moving);
                     Ok(())
@@ -347,7 +347,15 @@ impl Store {
         )
     }
 
-    fn apply_file(&self, b: &Value, root: &Path, dst: &Path, write: bool) -> Result<()> {
+    pub(crate) fn write_queued(&self, b: &Value, ticket: i64) -> Result<()> {
+        let root = Self::import_path(&self.folder()?)?;
+        let recipe = Recipe { write: true, organize: false, ..Default::default() };
+        let dst = check(b, &Value::Null, &recipe, &root)?;
+        ensure!(!dst.metadata()?.permissions().readonly(), "Read-only archive");
+        self.apply_file(b, &root, &dst, true, Some(ticket))
+    }
+
+    fn apply_file(&self, b: &Value, root: &Path, dst: &Path, write: bool, ticket: Option<i64>) -> Result<()> {
         let id = b["id"].as_i64().unwrap();
         let src = path_of(b)?;
         let old = b["stamp"].as_str().unwrap();
@@ -366,6 +374,9 @@ impl Store {
             old.to_owned()
         };
         Self::verify(src, old)?;
+        if let Some(t) = ticket {
+            self.verify_ticket(t)?;
+        }
         let journal =
             json!({"book":id,"src":src,"dst":dst,"old":old,"next":next,"write":write,"stage":out});
         self.0.execute(
@@ -381,15 +392,19 @@ impl Store {
             }
             Self::verify(dst, &next)?;
             let tx = self.0.unchecked_transaction()?;
+            if let Some(t) = ticket {
+                self.verify_ticket(t)?;
+            }
             ensure!(tx.execute("UPDATE files SET path=?1,stamp=?2 WHERE book=?3 AND path=?4 AND stamp=?5 AND visible=1",params![dst.to_string_lossy(),next,id,src.to_string_lossy(),old])?==1,"File changed during operation");
             tx.execute("UPDATE books SET data=json_set(data,'$.file',?1,'$.relative',?2,'$.folder',?3,'$.mb',?4) WHERE id=?5",params![dst.file_name().unwrap().to_string_lossy(),dst.strip_prefix(root)?.to_string_lossy(),dst.parent().unwrap().file_name().unwrap().to_string_lossy(),(dst.metadata()?.len() as f64/10485.76).round()/100.,id])?;
             if write {
+                tx.execute("DELETE FROM metadata_queue WHERE book=?1 AND stamp=?2", params![id,old])?;
                 tx.execute(
                     "UPDATE books SET data=json_set(data,'$.metadata',json('true')) WHERE id=?1",
                     [id],
                 )?;
                 for table in [
-                    "metadata_edits",
+                    "custom_fields", "metadata_edits",
                     "cv_links",
                     "cv_jobs",
                     "cv_history",

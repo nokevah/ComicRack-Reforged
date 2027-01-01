@@ -4,10 +4,12 @@
 
 A Windows desktop app for people who collect and read comics. Browse local CBZ and CBR files, pick up a story on the page you left, and see which issues are missing from a run.
 
-**[Download Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip)**　·　**[Start here](docs/first-run.md)**　·　[Reader controls](docs/reading.md)　·　[Series & duplicates](docs/collection.md)　·　[Metadata & organization](docs/organize.md)　·　[Credits](ACKNOWLEDGEMENTS.md)
+**[Download Windows x64 ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.2/ComicRack-Reforged-0.7.2-windows-x64.zip)**　·　**[Start here](docs/first-run.md)**　·　[Reader controls](docs/reading.md)　·　[Series & duplicates](docs/collection.md)　·　[Metadata & organization](docs/organize.md)　·　[Credits](ACKNOWLEDGEMENTS.md)
 
 > [!IMPORTANT]
-> **v0.7.0 is a test library preview for Windows x64.** Start with copies of a few comics. Conversion, metadata writing and cleanup can change files. Keep your originals and backups elsewhere.
+> **v0.7.2 is a test library preview for Windows x64.** Start with copies of a few comics. Conversion, metadata writing and cleanup can change files. Keep your originals and backups elsewhere.
+>
+> **Automatic metadata writing is on by default.** New metadata edits and accepted live matches can update writable Inbox CBZs. Turn it off in Settings before editing if you prefer catalogue-only changes. Custom Fields and Virtual Tags stay in the catalogue.
 
 **[Browse the illustrated guide](https://nokevah.github.io/ComicRack-Reforged/)**　·　[Feature status & roadmap](docs/roadmap.md)　·　[Verify downloads](docs/signing.md)　·　[Privacy](docs/privacy.md)
 
@@ -19,7 +21,7 @@ You finished #3 last week. Now you have two copies of #4, a folder of new arriva
 
 - **Read your way.** Open a separate reader window or stay in the library. Jump by thumbnail, bookmark a page, read right to left or switch between spreads and continuous scrolling.
 - **Follow a run.** Keep Reading remembers partial issues. Finish one and On Deck suggests the next available number. A series checklist helps you find the gaps.
-- **Tame a weekly haul.** Compare duplicates, review Comic Vine matches, write metadata, convert CBR files with 7-Zip and preview folder and filename patterns. Save recurring selections as Smart Lists.
+- **Tame a weekly haul.** Compare duplicates, review Comic Vine matches, write metadata, convert CBR files with 7-Zip and preview folder and filename patterns. Save recurring selections as [Smart Lists with nested filters, Custom Fields and Virtual Tags](docs/filters.md).
 
 ## Getting started
 
@@ -27,7 +29,7 @@ Have two consecutive issues handy? Copy them into Reforged and you can try the r
 
 **1 · Choose a home for your comics**
 
-[Download the Windows ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip) and [verify the unsigned download](docs/signing.md). Right-click the ZIP, choose **Extract All…** and pick a folder you’ll keep. Open **reforged.exe**. This portable preview keeps your library beside the app.
+[Download the Windows ZIP](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.2/ComicRack-Reforged-0.7.2-windows-x64.zip) and [verify the unsigned download](docs/signing.md). Right-click the ZIP, choose **Extract All…** and pick a folder you’ll keep. Open **reforged.exe**. This portable preview keeps your library beside the app.
 
 **2 · Make your first shelf**
 
@@ -38,7 +40,7 @@ On the welcome screen choose **Keep Alongside CBZ**, then **Save Preferences**. 
 Double-click the first cover and choose **Read**. Jump a few pages ahead, then press **Esc**. Your book is now in **Keep Reading**. Finish the issue and look for the next one under **On Deck**.
 
 > [!IMPORTANT]
-> **Reading a CBR?** You can open it directly with [7-Zip installed](docs/first-run.md). If you choose to convert it, the v0.7.0 default deletes the original after verification. **Keep Alongside CBZ** preserves both files.
+> **Reading a CBR?** You can open it directly with [7-Zip installed](docs/first-run.md). If you choose to convert it, the v0.7.2 default deletes the original after verification. **Keep Alongside CBZ** preserves both files.
 
 [Walk through your first read](docs/first-run.md)　·　[Bring over a ComicRack CE backup](docs/library-care.md#bring-a-backup-from-comicrack-ce)　·　[Back up or update](docs/library-care.md#back-up-or-update)
 
@@ -46,10 +48,10 @@ Double-click the first cover and choose **Read**. Jump a few pages ahead, then p
 
 | Stage | Features |
 | --- | --- |
-| **Complete in v0.7.0** | Local browsing, reader, progress tracking, series checklists, duplicate review, matching and organization |
+| **Complete in v0.7.2** | Local browsing, reader, progress tracking, series checklists, duplicate review, matching and organization |
 | **Limited preview** | Test folders and partial CE migration. Keep independent backups. |
-| **v0.7.1 in development** | Library Foundations — persistent locations, incremental scans and cover loading |
-| **v0.7.2–0.7.9 planned** | Smart Lists, metadata and file tools, backups, reading orders, automation and scale testing before CE migration |
+| **Included since the last public preview** | Library Foundations — persistent locations, incremental scans and cover loading |
+| **v0.7.3–0.7.9 planned** | Saved Views, advanced search, metadata and file tools, backups, reading orders, automation and scale testing before CE migration |
 | **v0.8.0 target** | Optional AI-assisted metadata suggestions with a review step |
 | **v1.0 · After feature completion** | Windows installer, uninstaller and update system |
 | **v1.0 feasibility study** | Explore a macOS port first, followed by Linux. Windows x64 is the only current build. |

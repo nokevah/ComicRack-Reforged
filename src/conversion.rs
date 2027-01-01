@@ -211,7 +211,7 @@ impl Store {
             "Catalogue changed during conversion"
         );
         tx.execute("UPDATE books SET data=json_set(data,'$.file',?1,'$.format','CBZ','$.relative',?2,'$.mb',?3) WHERE id=?4",params![dst.file_name().unwrap().to_string_lossy(),dst.strip_prefix(self.folder()?)?.to_string_lossy(),(dst.metadata()?.len() as f64/10485.76).round()/100.,id])?;
-        for table in ["metadata_edits", "cv_links", "cv_jobs", "cv_history","review_log"] {
+        for table in ["custom_fields", "metadata_edits", "cv_links", "cv_jobs", "cv_history","review_log"] {
             tx.execute(
                 &format!("UPDATE {table} SET stamp=?1 WHERE book=?2 AND stamp=?3"),
                 params![next, id, old],

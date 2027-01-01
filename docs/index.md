@@ -5,7 +5,7 @@ title: Collector’s guide
 
 # From your first scan to the next issue
 
-**[Download the Windows x64 preview](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip)** · [What’s ready in v0.7.0?](roadmap.md)
+**[Download the Windows x64 preview](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.2/ComicRack-Reforged-0.7.2-windows-x64.zip)** · [What’s ready in v0.7.2?](roadmap.md)
 
 Start with copies of two consecutive issues. You can read them offline, try the page carousel and watch the Dashboard change as you finish the first book.
 
@@ -22,6 +22,10 @@ Start with copies of two consecutive issues. You can read them offline, try the 
 
 ## Before you download
 
-The v0.7.0 preview is unsigned. [Verify your download](signing.md). Local reading needs no account. [See what optional matching shares](privacy.md).
+[Filters and Smart Lists](filters.md)
+
+**Automatic metadata writing is on by default.** New metadata edits and accepted live matches can update writable Inbox CBZs. Turn it off in Settings before editing if you prefer catalogue-only changes. Custom Fields and Virtual Tags stay in the catalogue.
+
+The v0.7.2 preview is unsigned. [Verify your download](signing.md). Local reading needs no account. [See what optional matching shares](privacy.md).
 
 [Credits and inspiration](https://github.com/nokevah/ComicRack-Reforged/blob/main/ACKNOWLEDGEMENTS.md)

@@ -1,8 +1,10 @@
 # Privacy policy
 
-**Windows preview · v0.7.0**
+**Windows preview · v0.7.2**
 
 You can scan local files and read comics without an account. Reforged keeps its catalogue, reading position, artwork cache, activity and managed files locally in **ReforgedData** beside the application. Anyone with access to that folder may see titles, paths or reading history. Keep it private, including its backups.
+
+**Automatic metadata writing is on by default.** New metadata edits and accepted live matches can update writable Inbox CBZs. Turn it off in Settings before editing if you prefer catalogue-only changes. Custom Fields and Virtual Tags stay in the catalogue.
 
 ## When does the app go online?
 

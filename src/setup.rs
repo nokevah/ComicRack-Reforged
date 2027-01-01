@@ -515,10 +515,10 @@ impl Library {
         ][page];
         if page == 1 {
             let mut covers = row().gap_1().flex_shrink_0();
-            if self.images.is_empty() {
+            if self.books.is_empty() {
                 covers = covers.child(img(self.logos[self.dark as usize].clone()).size(px(78.)));
             } else {
-                for image in self.images.iter().take(4) {
+                for image in (0..self.books.len().min(4)).map(|i| self.cover_image(i)) {
                     covers = covers.child(
                         img(image.clone())
                             .w(px(58.))

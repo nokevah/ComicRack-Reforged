@@ -3,10 +3,55 @@ use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Basket {
+    pub covers: std::cell::RefCell<std::collections::HashMap<(i64, i64), Option<Arc<Image>>>>,
     selected: BTreeSet<(bool, i64, i64)>,
     pub(super) confirm: bool,
 }
+fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once(['/', '\\'])
+        .map_or((path, ""), |(folder, name)| (name, folder))
+}
+
 impl Library {
+    fn bin_art(&self, list: bool, id: i64, expires: i64) -> Div {
+        let p = self.palette();
+        let tile = div()
+            .w(px(52.))
+            .h(px(if list { 40. } else { 78. }))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .bg(rgb(p.bg))
+            .text_color(rgb(p.muted));
+        if list {
+            return tile.child(Icon::new(IconName::List));
+        }
+        let mut cache = self.basket.covers.borrow_mut();
+        let cover = cache.entry((id, expires)).or_insert_with(|| {
+            let bytes = self.db.bin_cover(id, expires).ok()?;
+            let format = if bytes.starts_with(&[137, 80]) {
+                ImageFormat::Png
+            } else if bytes.starts_with(&[255, 216]) {
+                ImageFormat::Jpeg
+            } else {
+                return None;
+            };
+            Some(Arc::new(Image::from_bytes(format, bytes)))
+        });
+        if let Some(image) = cover {
+            tile.child(
+                img(image.clone())
+                    .size_full()
+                    .rounded_md()
+                    .object_fit(ObjectFit::Contain),
+            )
+        } else {
+            tile.child(Icon::new(IconName::BookOpen))
+        }
+    }
+
     fn entries(&self) -> Vec<(&'static str, String, (bool, i64, i64))> {
         let mut entries: Vec<_> = self
             .ui
@@ -34,7 +79,7 @@ impl Library {
                 ),
             )
         }));
-        entries.sort_by_cached_key(|(kind, name, _)| (*kind, name.to_lowercase()));
+        entries.sort_by_cached_key(|(kind, name, _)| (*kind, split_path(name).0.to_lowercase()));
         entries
     }
     pub(super) fn bin_action(&mut self, k: &str) -> anyhow::Result<()> {
@@ -125,7 +170,15 @@ impl Library {
         } else {
             bar = bar
                 .child(self.button("trash-all", "trash-all", "Select All", None, false, cx))
-                .child(label(format!("{n} selected"), 14., p.ink));
+                .child(label(
+                    if n == 0 {
+                        format!("{} items", entries.len())
+                    } else {
+                        format!("{n} selected")
+                    },
+                    14.,
+                    p.muted,
+                ));
             if n > 0 {
                 bar = bar
                     .child(self.button("trash-clear", "trash-clear", "Clear", None, false, cx))
@@ -142,9 +195,31 @@ impl Library {
         }
         panel = panel.child(bar);
         let mut last = "";
+        let mut section = col().flex_shrink_0();
+        let mut counts = std::collections::BTreeMap::new();
+        for (kind, _, _) in &entries {
+            *counts.entry(*kind).or_insert(0usize) += 1;
+        }
         for (kind, name, key) in entries {
             if last != kind {
-                panel = panel.child(title(kind, 14., p.accent).mt_2().mb_1());
+                if !last.is_empty() {
+                    panel = panel.child(section);
+                }
+                panel = panel.child(
+                    row()
+                        .mt_3()
+                        .mb_2()
+                        .child(div().w(px(4.)).h(px(18.)).rounded_full().bg(rgb(p.accent)))
+                        .child(title(kind, 18., p.ink))
+                        .child(label(counts[kind].to_string(), 14., p.muted)),
+                );
+                section = col()
+                    .flex_shrink_0()
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.panel));
                 last = kind;
             }
             let (list, id, expires) = key;
@@ -156,29 +231,79 @@ impl Library {
             };
             let days = (expires - reforged::now() + 86399) / 86400;
             let on = self.basket.selected.contains(&key);
-            panel = panel.child(
-                row()
-                    .px_1()
-                    .flex_shrink_0()
-                    .bg(rgb(if on { p.tint } else { p.panel }))
-                    .border_b_1()
-                    .border_color(rgb(p.line))
-                    .child(
-                        self.button(&k, &k, if on { "Deselect" } else { "Select" }, None, on, cx)
-                            .w(px(90.)),
+            let (file, folder) = if list {
+                (name.as_str(), "")
+            } else {
+                split_path(&name)
+            };
+            let short = folder
+                .rsplit(['/', '\\'])
+                .take(2)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("  ›  ");
+            let expiry = match days {
+                ..=0 => "Expires today".into(),
+                1 => "1 day left".into(),
+                _ => format!("{days} days left"),
+            };
+            let mut item = row()
+                .px_3()
+                .py_2()
+                .gap_3()
+                .flex_shrink_0()
+                .when(on, |r| r.bg(rgb(p.tint)))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .child(
+                    self.button(
+                        &k,
+                        &k,
+                        "",
+                        if on { Some(IconName::Check) } else { None },
+                        on,
+                        cx,
                     )
-                    .child(label(name, 13., p.ink).flex_1().min_w_0().truncate())
-                    .child(label(format!("{days}d left"), 13., p.muted).w(px(68.)))
-                    .child(self.button(
+                    .size(px(22.))
+                    .p_0()
+                    .justify_center()
+                    .flex_shrink_0(),
+                )
+                .child(self.bin_art(list, id, expires));
+            let mut description = col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(title(file.to_owned(), 15., p.ink).truncate());
+            if !folder.is_empty() {
+                description = description.child(label(short, 13., p.muted).truncate());
+            }
+            if on && !list {
+                description = description.child(label(name, 12., p.muted));
+            }
+            item = item
+                .child(description)
+                .child(
+                    label(expiry, 13., if days <= 2 { p.accent } else { p.muted })
+                        .w(rems(6.5))
+                        .flex_shrink_0(),
+                )
+                .child(
+                    self.button(
                         &restore,
                         &restore,
                         "Restore",
                         Some(IconName::Undo),
                         false,
                         cx,
-                    )),
-            );
+                    )
+                    .text_color(rgb(p.accent))
+                    .flex_shrink_0(),
+                );
+            section = section.child(item);
         }
-        panel
+        panel.child(section)
     }
 }

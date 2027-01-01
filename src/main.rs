@@ -8,7 +8,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-const SORTS: [&str; 4] = ["Library Order", "Series", "Year", "File Size"];
+const RELEVANCE: usize = 5;
+const RELEASE_DATE: usize = 6;
+const SORTS: [&str; 7] = ["Library Order", "Series", "Year", "File Size", "Issue Number", "Relevance", "Release Date"];
 use reforged::{Store, matches};
 use serde_json::Value;
 use std::{borrow::Cow, sync::Arc};
@@ -44,8 +46,12 @@ struct Palette {
 }
 mod appearance;
 mod collection;
+mod drawer;
+mod tag_editor;
 mod icons;
 mod shelves;
+mod search_results;
+mod navigation;
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
@@ -94,14 +100,22 @@ struct Library {
     scrape_ids: Vec<i64>,
     reader: Option<Entity<reader::Reader>>,
     shortcuts: bool,
+    drawer: drawer::Drawer,
     collection: collection::Collection,
     basket: recycle::Basket,
     chooser: chooser::Chooser,
     bin: Vec<Value>,
     counts: std::collections::HashMap<String, usize>,
-    images: Vec<Arc<Image>>,
+    images: std::cell::RefCell<std::collections::VecDeque<(i64, String, Arc<Image>)>>,
+    visits: navigation::Visits,
+    grid_bar: navigation::Rail,
+    workspace_bar: navigation::Rail,
+    grid_scroll: UniformListScrollHandle,
+    grid_columns: usize,
     logos: [Arc<Image>; 2],
     search: Entity<InputState>,
+    search_hits: Option<search_results::Results>,
+    match_group: Option<reforged::Category>,
     dark: bool,
     look: appearance::Appearance,
     tab: usize,
@@ -126,6 +140,9 @@ struct Library {
     organizing: bool,
     flow: workflow_panel::Workspace,
     patterns: [Entity<InputState>; 2],
+    inactive_books: std::collections::HashSet<i64>,
+    locations: Vec<std::path::PathBuf>,
+    show_locations: bool,
     folder: String,
     transfer: Value,
     vine: Value,
@@ -153,6 +170,9 @@ struct Library {
 }
 impl Library {
     fn new(db: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_window_activation(window, |s, w, cx| {
+            if !w.is_window_active() && s.ui.pan.take().is_some() { cx.notify(); }
+        }).detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Library"));
         cx.subscribe(&search, |s, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -172,7 +192,7 @@ impl Library {
         let look = appearance::Appearance::new(&db, window, cx);
         let zoom = cx.new(|_| {
             SliderState::new()
-                .min(116.)
+                .min(88.)
                 .max(284.)
                 .step(4.)
                 .default_value(look.cover as f32)
@@ -193,6 +213,7 @@ impl Library {
                 input
             });
         let mut s = Self {
+            drawer: drawer::Drawer::new(window,cx),
             collection: Default::default(),
             setup: setup::Setup::new(&db, cx),
             look,
@@ -213,7 +234,14 @@ impl Library {
             bin: vec![],
             counts: Default::default(),
             search,
-            images: vec![],
+            search_hits: None,
+            match_group: None,
+            images: Default::default(),
+            visits: Default::default(),
+            grid_bar: Default::default(),
+            workspace_bar: Default::default(),
+            grid_scroll: UniformListScrollHandle::new(),
+            grid_columns: 1,
             logos: [
                 include_bytes!("../assets/light.png").as_slice(),
                 include_bytes!("../assets/dark.png").as_slice(),
@@ -221,7 +249,7 @@ impl Library {
             .map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec()))),
             dark: false,
             tab: 0,
-            scope: "All Comics".into(),
+            scope: "Dashboard".into(),
             selected: None,
             detail: false,
             zoom,
@@ -238,6 +266,9 @@ impl Library {
             show_usage: false,
             history_details: false,
             exporting: false,
+            inactive_books: Default::default(),
+            locations: vec![],
+            show_locations: false,
             folder: String::new(),
             transfer: Value::Null,
             vine: Value::Null,
@@ -357,33 +388,41 @@ impl Library {
             t.colors.accent = rgb(p.tint).into();
         });
     }
+
+    const COVER_LIMIT: usize = 256;
+
+    fn cover_image(&self, index: usize) -> Arc<Image> {
+        let book = &self.books[index];
+        let id = book["id"].as_i64().unwrap();
+        let stamp = text(book, "stamp");
+        let mut cache = self.images.borrow_mut();
+        if let Some(pos) = cache.iter().position(|(key, version, _)| *key == id && version == stamp) {
+            let hit = cache.remove(pos).unwrap();
+            let image = hit.2.clone();
+            cache.push_back(hit);
+            return image;
+        }
+        let bytes = self.db.cover(id).unwrap_or_else(|_| include_bytes!("../assets/icon.png").to_vec());
+        let kind = if bytes.starts_with(&[137, 80]) { ImageFormat::Png } else { ImageFormat::Jpeg };
+        let image = Arc::new(Image::from_bytes(kind, bytes));
+        if cache.len() >= Self::COVER_LIMIT {
+            cache.pop_front();
+        }
+        cache.push_back((id, stamp.to_owned(), image.clone()));
+        image
+    }
+
     fn reload(&mut self) -> anyhow::Result<()> {
         let books = read_rows(&self.db, "books")?;
-        if self.images.len() != books.len()
-            || self
-                .books
-                .iter()
-                .zip(&books)
-                .any(|(a, b)| a["id"] != b["id"])
-        {
-            self.images = books
-                .iter()
-                .map(|b| {
-                    let bytes = self
-                        .db
-                        .cover(b["id"].as_i64().unwrap())
-                        .unwrap_or_else(|_| include_bytes!("../assets/icon.png").to_vec());
-                    let kind = if bytes.starts_with(&[137, 80]) {
-                        ImageFormat::Png
-                    } else {
-                        ImageFormat::Jpeg
-                    };
-                    Arc::new(Image::from_bytes(kind, bytes))
-                })
-                .collect();
+        // Invalidate stored indices if a scan or removal changed the catalogue.
+        if self.books.len() != books.len() || self.books.iter().zip(&books).any(|(a,b)| a["id"] != b["id"]) {
+            self.visits = Default::default();
         }
+        self.drawer.tags=self.db.virtual_tags()?;
         self.books = books;
+        self.search_hits = None;
         shelves::update(&mut self.books);
+        self.drawer.invalidate();
         self.collection.index(&self.books, self.db.checklists()?);
         self.scopes = self.db.match_scopes()?;
         self.vine = self.db.call(
@@ -393,6 +432,8 @@ impl Library {
         if !self.demo {
             self.art.clear();
         }
+        self.locations = self.db.library_locations()?;
+        self.inactive_books = self.db.inactive_books()?;
         self.folder = self.db.folder()?.display().to_string();
         self.lists = read_rows(&self.db, "lists")?;
         self.basket = Default::default();
@@ -421,6 +462,7 @@ impl Library {
                     .count(),
             );
         }
+        self.basket.covers.borrow_mut().clear();
         self.ui.removed = self.db.removed()?;
         counts.insert("bin".into(), self.bin.len() + self.ui.removed.len());
         for book in &self.books {
@@ -434,10 +476,9 @@ impl Library {
         for list in &self.lists {
             let id = format!("list:{}", list["id"]);
             let rules = reforged::smart::Query::from_list(list)?;
-            let total = self.books.iter().filter(|b| rules.test(b)).count();
-            self.smart.queries.insert(id.clone(), rules);
-            counts.insert(id, total);
+            self.smart.queries.insert(id, rules);
         }
+        self.smart.refresh_members(&self.books, &mut counts);
         counts.insert("Series".into(), self.collection.runs.len());
         counts.insert("Duplicates".into(), self.collection.copies.len());
         self.counts = counts;
@@ -452,6 +493,9 @@ impl Library {
             .find(|l| format!("list:{}", l["id"]) == self.scope)
     }
     fn in_view(&self, b: &Value) -> bool {
+        if self.tab == 2 && self.inactive_books.contains(&b["id"].as_i64().unwrap_or_default()) {
+            return false;
+        }
         if self.matched_only && self.tab == 2 && self.vine_open {
             return self.vine["jobs"][b["id"].to_string()]["state"] == "matched";
         }
@@ -466,6 +510,7 @@ impl Library {
     }
     fn matches_scope(scope: &str, b: &Value) -> bool {
         match scope {
+            "Recently Released" => b["store_date"].is_string(),
             "Favorites" => b["favorite"] == true,
             "Keep Reading" => shelves::partial(b),
             "On Deck" => b["on_deck"] == true,
@@ -477,6 +522,11 @@ impl Library {
         }
     }
     fn act(&mut self, k: &str, w: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        if k == "retry-metadata" {
+            self.db.retry_metadata()?;
+            self.status = "Metadata writes queued for retry".into();
+            return Ok(());
+        }
         if let Some(value) = k.strip_prefix("original-batch-")
             && !self.ui.convert.is_empty()
         {
@@ -546,10 +596,18 @@ impl Library {
             }
             return Ok(());
         }
+        if k.starts_with("fd-") {return self.drawer_action(k,w,cx);}
+        if k=="Filters" {
+            if self.tab==2 || self.scope=="Recycle Bin" || collection::special(&self.scope) || self.smart.editor.is_some() || self.ui.info || self.detail {
+                self.act("All Comics",w,cx)?;
+            }
+            self.drawer.open=true;
+            return Ok(());
+        }
         if k.starts_with("ci-") {
             return self.collection_action(k, w, cx);
         }
-        if matches!(k, "Dashboard" | "Series" | "Duplicates" | "Filters") {
+        if matches!(k, "Dashboard" | "Series" | "Duplicates") {
             self.collection.reset();
             self.ui.list_focus = false;
         }
@@ -565,8 +623,11 @@ impl Library {
             return Ok(());
         }
         if k == "details" && self.tab != 2 {
+            if !self.selected.is_some_and(|i| self.smart.order.contains(&i) && self.smart.contains(&self.books[i])) {
+                return Ok(());
+            }
             self.ui.issue = Default::default();
-            self.ui.info = !self.ui.info;
+            self.ui.info = true;
             return Ok(());
         }
         if !k.starts_with("pick:")
@@ -703,10 +764,10 @@ impl Library {
                 | "Unread"
                 | "Keep Reading"
                 | "On Deck"
+                | "Recently Released"
                 | "Dashboard"
                 | "Series"
                 | "Duplicates"
-                | "Filters"
                 | "Recycle Bin"
                 | "save"
                 | "delete"
@@ -946,6 +1007,38 @@ impl Library {
             }
             "history-details" => self.history_details = !self.history_details,
             "usage" => self.show_usage = !self.show_usage,
+            "locations" => self.show_locations = !self.show_locations,
+            "add-library" => self.choose_library(None,cx),
+            key if key.starts_with("location-") => {
+                anyhow::ensure!(self.running.is_none(), "Wait for the active task");
+                let (op,index) = key.rsplit_once('-').unwrap();
+                let path = self.locations.get(index.parse::<usize>()?).cloned()
+                    .ok_or_else(|| anyhow::anyhow!("Location changed"))?;
+                match op {
+                    "location-scan" if path == self.db.folder()? => self.start(Job::Scan(Some(path)),cx),
+                    "location-scan" => self.start(Job::Library(path),cx),
+                    "location-relink" => self.choose_library(Some(path),cx),
+                    "location-hide" => {
+                        self.db.detach_library(&path)?;
+                        self.smart.chosen.clear();
+                        self.selected = None;
+                        self.reload()?;
+                        self.status = "Location removed from Library · Files unchanged".into();
+                    }
+                    _ => {}
+                }
+            }
+            "pin-location" => {
+                anyhow::ensure!(self.running.is_none(), "Wait for the active task");
+                let keep = !self.locations.contains(&self.db.folder()?);
+                self.db.keep_current_location(keep)?;
+                self.locations = self.db.library_locations()?;
+                self.status = if keep {
+                    "Pinned · Books stay in Library when you change folders"
+                } else {
+                    "Unpinned · Books stay visible until you change folders"
+                }.into();
+            }
             "choose" => self.choose_folder(cx),
             "scan" => self.start(Job::Scan(None), cx),
             "ce-start" => {
@@ -998,7 +1091,7 @@ impl Library {
             }
 
             "reload" => {
-                self.images.clear();
+                self.images.borrow_mut().clear();
                 self.reload()?;
                 self.sync_theme(w, cx);
                 self.status = "Catalogue refreshed".into()
@@ -1067,13 +1160,18 @@ impl Library {
                 };
                 self.status = if self.reviewing {
                     "Review the saved candidates"
-                } else {
+                } else if self.tab == 2 {
                     "Selected · Choose Issue Details to inspect"
+                } else {
+                    "Double-click a comic to open Issue Details"
                 }
                 .into()
             }
             "details" => self.detail = true,
             _ => {
+                self.drawer.editing=None;
+                self.clear_drawer(w,cx);
+                self.drawer.open=false;
                 self.reviewing = false;
                 self.wizard = 0;
                 self.preview = None;
@@ -1084,6 +1182,10 @@ impl Library {
                 } else {
                     0
                 };
+                if k == "Recently Released" {
+                    self.sorting = RELEASE_DATE;
+                    self.descending = true;
+                }
                 self.scope = if ["Library", "Browse", "Manage"].contains(&k) {
                     "All Comics".into()
                 } else {
@@ -1127,6 +1229,171 @@ impl Library {
         }
         Ok(())
     }
+    fn library_cell(&self, i: usize, tile: f32, vine_view: bool, cx: &Context<Self>) -> AnyElement {
+        let p = self.palette();
+        let compact = self.look.compact;
+        let b = &self.books[i];
+        let picked = self.smart.contains(b)
+            || (vine_view && self.smart.chosen.is_empty() && Some(i) == self.selected);
+        let key = format!("pick:{i}");
+        let title_color = if picked && self.tab != 2 && !self.list_view {
+            0xffffff
+        } else {
+            p.ink
+        };
+        let mut cell = self
+            .button(&key, &key, "", None, false, cx)
+            .p_1()
+            .items_start()
+            .gap_1();
+        if self.tab == 2 || self.list_view {
+            cell = cell
+                .w_full()
+                .border_l_2()
+                .border_color(rgb(if picked { p.accent } else { p.panel }))
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(rgb(if picked {
+                    appearance::mix(p.panel, p.accent, 30)
+                } else {
+                    p.panel
+                }))
+                .items_center()
+                .gap_3()
+                .child(img(self.cover_image(i)).w(px(32.)).h(px(49.)))
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(title(name(b), 14., title_color).truncate())
+                        .child(label(if self.scope == "Recently Released" {
+                            collection::release_caption(b)
+                        } else { text(b, "file").to_owned() }, 12., p.muted).truncate())
+                        .when(self.scope == "Search Results", |c| c.child(self.match_caption(i, false, tile))),
+                )
+                .child(
+                    label(
+                        if text(b, "vol").is_empty() {
+                            String::new()
+                        } else {
+                            format!("Vol. {}", text(b, "vol"))
+                        },
+                        13.,
+                        p.muted,
+                    )
+                    .w(px(72.)),
+                )
+                .child(
+                    label(format!("{} pages", text(b, "pages")), 13., p.muted).w(px(68.)),
+                )
+                .child(label(format!("{} MB", b["mb"]), 13., p.muted).w(px(88.)))
+                .child(title(
+                    if self.vine_open && self.tab == 2 {
+                        match self.vine["jobs"][b["id"].to_string()]["state"].as_str() {
+                            Some("matched") => "Matched",
+                            Some("pending") => "Pending",
+                            Some("review") => "Review",
+                            _ => "Unmatched",
+                        }
+                    } else if shelves::partial(b) {
+                        "In progress"
+                    } else if b["read"] == true {
+                        "Read"
+                    } else {
+                        "Unread"
+                    },
+                    13.,
+                    p.accent,
+                ));
+        } else {
+            cell = cell
+                .flex_col()
+                .gap(px(if compact { 0. } else { 4. }))
+                .w(px(tile))
+                .when(picked, |card| card.bg(rgb(self.icon_colour())))
+                .child(
+                    div()
+                        .w_full()
+                        .rounded_md()
+                        .overflow_hidden()
+                        .border_2()
+                        .border_color(rgb(if picked { p.accent } else { p.bg }))
+                        .relative()
+                        .child(
+                            img(self.cover_image(i))
+                                .w_full()
+                                .h(px((tile - 12.) * 1.55))
+                                .rounded_sm(),
+                        )
+                        .when(shelves::partial(b), |card| {
+                            let fraction = (b["progress"].as_u64().unwrap_or(0) as f32
+                                + 1.)
+                                / text(b, "pages").parse::<f32>().unwrap_or(1.).max(1.);
+                            card.child(
+                                title(shelves::position(b), 12., 0xffffff)
+                                    .absolute()
+                                    .bottom(px(4.))
+                                    .right_0()
+                                    .rounded_tl_lg()
+                                    .px_2()
+                                    .py_1()
+                                    .bg(rgba(0x101216e6)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w_full()
+                                    .h(px(4.))
+                                    .bg(rgb(0x353942))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(fraction.min(1.)))
+                                            .bg(rgb(p.accent)),
+                                    ),
+                            )
+                        }),
+                )
+                .child(
+                    title(text(b, "series").to_owned(), 14., title_color).w_full().truncate()
+                        .mt(px(if compact { 2. } else { 4. }))
+                        .line_height(rems(if compact { 1.08 } else { 1.31 })),
+                )
+                .child(
+                    label(
+                        if self.scope == "Recently Released" {
+                            collection::release_caption(b)
+                        } else {
+                            format!(
+                                "#{}{}{}",
+                                issue(b),
+                                if self.look.year && !text(b, "year").is_empty() {
+                                    format!("  ·  {}", text(b, "year"))
+                                } else {
+                                    String::new()
+                                },
+                                if b["favorite"] == true { "   ★" } else { "" }
+                            )
+                        },
+                        13.,
+                        if picked { 0xffffff } else { p.muted },
+                    )
+                    .w_full().truncate().line_height(rems(if compact {
+                        1.
+                    } else {
+                        1.22
+                    })),
+                );
+        }
+        if self.scope == "Search Results" && !self.list_view && self.tab == 0 {
+            cell = cell.child(self.match_caption(i, picked, tile));
+        }
+        cell.into_any_element()
+    }
+
     fn button(
         &self,
         id: &str,
@@ -1155,6 +1422,7 @@ impl Library {
         };
         let choice = (self.ui.info
             && matches!(id, "sel-read" | "sel-unread" | "sel-fav" | "sel-unfav"))
+            || matches!(id,"fd-save"|"fd-confirm"|"fd-toggle")
             || id.starts_with("ci-")
             || id.starts_with("issue-")
             || id.starts_with("flow-")
@@ -1179,6 +1447,7 @@ impl Library {
         let fill = self.icon_colour();
         let strong = active
             && (choice
+                || matches!(id, "Dashboard" | "Filters")
                 || self.counts.contains_key(id)
                 || matches!(
                     id,
@@ -1229,6 +1498,8 @@ impl Library {
                 el = el.aria_label("Themes");
             }
         }
+        if id.starts_with("trash-row-"){el=el.aria_label(if active{"Deselect item"}else{"Select item"});}
+        if id.starts_with("fd-option-"){el=el.aria_label(key.splitn(3,':').last().unwrap_or_default().to_string());}
         if choice {
             el = el
                 .border_1()
@@ -1354,37 +1625,58 @@ impl Render for Library {
             self.move_review(0);
         }
         let query = self.search.read(cx).value();
-        let mut visible = self
-            .books
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| {
-                self.in_view(b)
-                    && matches(b, &query)
-                    && (self.scope != "Filters" || self.collection.accepts(b))
-            })
-            .map(|(i, _)| i)
-            .collect::<Vec<_>>();
-        visible.sort_by(|&i, &j| {
+        self.search_page(&query, w, cx);
+        if let Some((id,_))=&self.drawer.editing && self.scope!=format!("list:{id}") {
+            self.drawer.editing=None;
+            self.clear_drawer(w,cx);
+        }
+        // Scrolling should not repeat a full text search on every frame.
+        if !query.trim().is_empty() && self.search_hits.as_ref().is_none_or(|hits| hits.query != *query) {
+            self.search_hits = Some(search_results::Results::new(&query, &self.books));
+        }
+        if self.scope != "Search Results" || self.match_group.is_some_and(|g| self.search_hits.as_ref().is_none_or(|r| r.count(g) == 0)) {
+            self.match_group = None;
+        }
+        let members = self.smart.members.get(&self.scope).filter(|_| self.tab != 2);
+        let filterable=self.tab!=2 && !collection::special(&self.scope) && self.scope!="Recycle Bin";
+        let accepts = |&i: &usize| {
+            if let Some((_,source))=&self.drawer.editing {return source.test(&self.books[i]);}
+            if let Some(flags) = members { return flags[i]; }
+            let b = &self.books[i];
+            self.in_view(b)
+        };
+        let mut visible: Vec<usize> = if !query.trim().is_empty() && let Some(hits) = &self.search_hits {
+            hits.order.iter().copied().filter(|&i| hits.includes(i, self.match_group)).filter(accepts).collect()
+        } else {
+            (0..self.books.len()).filter(accepts).collect()
+        };
+        let unfiltered=visible.len();
+        if filterable && (self.drawer.open || self.collection.root.count()>0) {
+            self.drawer.filter(&self.books,&self.collection,&mut visible);
+        }
+        let number = |v: &Value| v.as_f64().or_else(|| v.as_str()?.parse::<f64>().ok());
+        if self.sorting != RELEVANCE {
+            visible.sort_by(|&i, &j| {
             let (a, b) = (&self.books[i], &self.books[j]);
             match self.sorting {
+                RELEASE_DATE => collection::release_order(b, a),
                 1 => text(a, "series")
                     .cmp(text(b, "series"))
                     .then_with(|| text(a, "vol").cmp(text(b, "vol")))
                     .then_with(|| {
-                        a["issue"]
-                            .as_f64()
-                            .partial_cmp(&b["issue"].as_f64())
-                            .unwrap_or(std::cmp::Ordering::Equal)
+                        number(&a["issue"]).partial_cmp(&number(&b["issue"])).unwrap_or(std::cmp::Ordering::Equal)
                     }),
-                2 => text(a, "year").cmp(text(b, "year")),
+                2 => number(&a["year"]).partial_cmp(&number(&b["year"])).unwrap_or(std::cmp::Ordering::Equal),
+                4 => number(&a["issue"]).partial_cmp(&number(&b["issue"])).unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| text(a, "series").cmp(text(b, "series"))),
                 3 => a["mb"]
                     .as_f64()
                     .partial_cmp(&b["mb"].as_f64())
                     .unwrap_or(std::cmp::Ordering::Equal),
                 _ => i.cmp(&j),
-            }
-        });
+            }.then_with(|| i.cmp(&j))
+            });
+        }
         if self.descending {
             visible.reverse();
         }
@@ -1395,7 +1687,12 @@ impl Render for Library {
         {
             visible.clone_from(&run.books);
         }
-        self.smart.order = visible.clone();
+        if self.smart.order != visible {
+            self.ui.pan = None;
+            self.grid_scroll = UniformListScrollHandle::new();
+            self.ui.bounds.borrow_mut().clear();
+            self.smart.order.clone_from(&visible);
+        }
         self.smart.retain_visible(&self.books);
         if !self.reviewing
             && !self.smart.chosen.is_empty()
@@ -1901,20 +2198,28 @@ impl Render for Library {
                 .split_once(':')
                 .map_or(self.scope.as_str(), |(_, v)| v)
         };
+        let heading=heading.to_owned();
+        let show_filters=filterable && !info && !self.detail && self.smart.editor.is_none() && self.wizard==0;
+        let drawer_open=show_filters && self.drawer.open;
+        let drawer_width=380. * self.look.font as f32 / 16.;
+        let overlay=width-drawer_width<820.;
+        let reserved=if drawer_open && !overlay {drawer_width} else {0.};
+        let drawer=drawer_open.then(||self.drawer_panel(count,drawer_width,cx));
         let issue_heading = info.then(|| heading.to_owned());
         let mut toolbar = row()
             .flex_wrap()
             .mb_2()
             .child(title(heading.to_owned(), 24., p.ink))
-            .child(label(
-                if bin {
-                    format!("{} days for new deletions", self.db.retention())
-                } else {
-                    format!("{} issues", count)
-                },
-                13.,
-                p.muted,
-            ))
+            .child(if self.scope == "Search Results" {
+                let unit = if count == 1 { "result" } else { "results" };
+                let total = if count >= 1000 { format!("{},{:03}", count / 1000, count % 1000) } else { count.to_string() };
+                div().px_3().py_1().rounded_md().bg(rgb(p.tint))
+                    .child(title(format!("{total} {unit}"), 18., p.accent))
+            } else {
+                div().child(label(if bin { format!("{} days for new deletions", self.db.retention()) }
+                    else if show_filters && self.collection.root.count()>0{format!("{count} of {unfiltered} issues")}
+                    else { format!("{} issues", count) }, 13., p.muted))
+            })
             .child(
                 div()
                     .id("toolbar-space")
@@ -1923,11 +2228,15 @@ impl Render for Library {
                     .test_support()
                     .on_click(cx.listener(|s, _, w, cx| s.clear_background(w, cx))),
             );
-        if !query.trim().is_empty() && !bin && !self.detail && self.tab != 2 {
+        if show_filters {
+            let n:usize=self.collection.root.count();
+            toolbar=toolbar.child(self.button("fd-toggle","fd-toggle",if n==0{"Filters".to_owned()}else{format!("Filters · {n}")},Some(IconName::Search),drawer_open||n>0,cx));
+        }
+        if !query.trim().is_empty() && !bin && !self.detail && self.tab != 2 && self.collection.root.count()==0 {
             toolbar = toolbar.child(self.button(
                 "save",
                 "save",
-                "Create Smart List from Search",
+                if self.match_group.is_some() { "Save full search as Smart List" } else { "Save as Smart List" },
                 Some(IconName::Plus),
                 true,
                 cx,
@@ -1947,6 +2256,7 @@ impl Render for Library {
                 toolbar = toolbar.child(
                     row()
                         .gap_0()
+                        .flex_wrap()
                         .rounded_md()
                         .bg(rgb(p.panel))
                         .border_1()
@@ -1954,15 +2264,19 @@ impl Render for Library {
                         .child(self.button(
                             "sort",
                             "sort",
-                            if width < 1090. && self.sorting == 0 {
-                                "Order"
-                            } else {
-                                SORTS[self.sorting]
-                            },
+                            SORTS[self.sorting],
                             Some(IconName::ChevronDown),
                             self.sort_open,
                             cx,
                         ))
+                        .when(self.sort_open, |mut choices| {
+                            for (i, name) in SORTS.iter().enumerate() {
+                                if i == self.sorting || (i == RELEASE_DATE && self.scope != "Recently Released") || (i == RELEVANCE && self.scope != "Search Results") { continue; }
+                                let key = format!("sort:{i}");
+                                choices = choices.child(self.button(&key, &key, *name, None, false, cx));
+                            }
+                            choices
+                        })
                         .child(self.button(
                             "reverse",
                             "reverse",
@@ -2014,22 +2328,23 @@ impl Render for Library {
                                 cx,
                             )),
                     );
+                } else {
+                    // Manage still uses its own file inspector.
+                    toolbar = toolbar.child(self.button(
+                        "details",
+                        "details",
+                        if width < 1090. { "Details" } else { "Issue Details" },
+                        Some(IconName::FileText),
+                        true,
+                        cx,
+                    ));
                 }
-                toolbar = toolbar.child(self.button(
-                    "details",
-                    "details",
-                    if width < 1090. {
-                        "Details"
-                    } else {
-                        "Issue Details"
-                    },
-                    Some(IconName::FileText),
-                    true,
-                    cx,
-                ));
             }
         }
         let mut actions = None;
+        let workspace_scroll = w.use_keyed_state(SharedString::from(format!("body-scroll-{}-{}-{}-{}", self.tab, self.scope, self.ui.info, self.ui.issue.tab)), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        self.record_visit(&workspace_scroll, cx);
+        let mut show_workspace_bar = true;
         let mut body = col()
             .id("workspace")
             .size_full()
@@ -2037,6 +2352,7 @@ impl Render for Library {
             .p_4()
             .overflow_y_scroll()
             .child(toolbar.flex_shrink_0());
+        if show_filters && (self.collection.root.count()>0 || self.drawer.editing.is_some()){body=body.child(self.chips(cx));}
         let vine_view = self.tab == 2 && self.vine_open && !self.detail;
         if self.smart.editor.is_some() {
             body = col()
@@ -2123,6 +2439,7 @@ impl Render for Library {
             } else if !self.organizing {
                 body = body.child(
                     row()
+                        .flex_wrap()
                         .mb_2()
                         .flex_shrink_0()
                         .child(
@@ -2139,6 +2456,7 @@ impl Render for Library {
                             false,
                             cx,
                         ))
+                        .child(self.button("locations", "locations", format!("Locations ({})", self.locations.len()), None, self.show_locations, cx))
                         .child(self.button("choose", "choose", "Choose Folder", None, false, cx))
                         .child(self.button(
                             "scan-now",
@@ -2149,23 +2467,27 @@ impl Render for Library {
                             cx,
                         )),
                 );
+                if self.show_locations {
+                    let current = std::path::Path::new(&self.folder);
+                    let mut panel = col().gap_2().p_3().mb_2().rounded_lg().bg(rgb(p.panel)).flex_shrink_0()
+                        .child(row().flex_wrap().gap_2()
+                            .child(title("Library locations", 16., p.ink))
+                            .child(self.button("add-library","add-library","Add read-only folder",None,true,cx))
+                            .child(self.button("pin-location","pin-location","Keep import folder in Library",None,
+                                self.locations.iter().any(|r| r == current),cx)))
+                        .child(label("Relink checks every file before switching folders. Removing a location leaves its files on disk.",13.,p.muted));
+                    for (i,path) in self.locations.iter().enumerate() {
+                        let mut line = row().gap_1().child(label(path.display().to_string(),13.,p.ink).min_w_0().flex_1().truncate());
+                        for (action,name) in [("scan","Rescan"),("relink","Relink"),("hide","Remove location")] {
+                            if action == "hide" && path == current { continue; }
+                            let key = format!("location-{action}-{i}");
+                            line = line.child(self.button(&key,&key,name,None,false,cx));
+                        }
+                        panel = panel.child(line);
+                    }
+                    body = body.child(panel);
+                }
             }
-        }
-        if self.wizard == 0 && !vine_view && self.sort_open && !bin && count > 0 && !self.detail {
-            let mut options =
-                row()
-                    .mb_4()
-                    .justify_end()
-                    .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                        s.sort_open = false;
-                        cx.notify();
-                    }));
-            for (i, name) in SORTS.iter().enumerate() {
-                let key = format!("sort:{i}");
-                options =
-                    options.child(self.button(&key, &key, *name, None, self.sorting == i, cx));
-            }
-            body = body.child(options);
         }
         if self.smart.editor.is_some()
             || self.wizard > 0
@@ -2187,6 +2509,7 @@ impl Render for Library {
                     cx,
                 ));
         } else if self.tab == 0 && collection::special(&self.scope) {
+            show_workspace_bar = self.scope != "Dashboard";
             body = col()
                 .id(SharedString::from(format!(
                     "collection-{}-{}",
@@ -2196,7 +2519,7 @@ impl Render for Library {
                 .min_w_0()
                 .p_4()
                 .overflow_y_scroll()
-                .child(self.collection_panel(&visible, width - 270., cx));
+                .child(self.collection_panel(&visible, w, width - 270., cx));
         } else if self.tab == 2 && self.organizing && !self.detail {
             body = col()
                 .id("organize-workspace")
@@ -2271,7 +2594,7 @@ impl Render for Library {
                     .bg(rgb(p.panel))
                     .p_4()
                     .gap_6()
-                    .child(img(self.images[i].clone()).w(px(275.)).h(px(426.)))
+                    .child(img(self.cover_image(i)).w(px(275.)).h(px(426.)))
                     .child(
                         data.child(
                             row()
@@ -2296,6 +2619,9 @@ impl Render for Library {
                     ),
             );
         } else {
+            if self.scope == "Search Results" && let Some(results) = &self.search_hits {
+                body = body.child(self.match_filters(results, cx));
+            }
             let n = self.smart.chosen.len();
             let mut bar = row().flex_wrap().flex_shrink_0().mb_2().child(self.button(
                 "sel-all",
@@ -2311,7 +2637,8 @@ impl Render for Library {
                     13.,
                     p.muted,
                 ));
-            } else {
+            }
+            if n != 0 {
                 let tools = row()
                     .flex_wrap()
                     .gap_1()
@@ -2347,212 +2674,87 @@ impl Render for Library {
             );
             let compact = self.look.compact;
             let gap = if compact { 10. } else { 16. };
-            let available = width - 232. - 32. * self.look.font as f32 / 16.;
+            let available = width - reserved - 232. - 14. - 32. * self.look.font as f32 / 16.;
             let columns = (available / (self.zoom.read(cx).value().start() + gap))
                 .floor()
                 .max(1.);
-            let tile = ((available - 2.) / columns - gap).floor().max(90.);
-            let mut grid = div()
-                .flex()
-                .flex_wrap()
-                .gap(px(if self.tab == 2 || self.list_view {
-                    3.
-                } else {
-                    gap
-                }))
-                .w_full()
-                .flex_shrink_0();
-            for i in visible {
-                let b = &self.books[i];
-                let picked = self.smart.contains(b)
-                    || (vine_view && self.smart.chosen.is_empty() && Some(i) == self.selected);
-                let key = format!("pick:{i}");
-                let title_color = if picked && self.tab != 2 && !self.list_view {
-                    0xffffff
-                } else {
-                    p.ink
-                };
-                let mut cell = self
-                    .button(&key, &key, "", None, false, cx)
-                    .p_1()
-                    .items_start()
-                    .gap_1();
-                if self.tab == 2 || self.list_view {
-                    cell = cell
-                        .w_full()
-                        .border_l_2()
-                        .border_color(rgb(if picked { p.accent } else { p.panel }))
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(if picked {
-                            appearance::mix(p.panel, p.accent, 30)
-                        } else {
-                            p.panel
-                        }))
-                        .items_center()
-                        .gap_3()
-                        .child(img(self.images[i].clone()).w(px(32.)).h(px(49.)))
-                        .child(
-                            col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(title(name(b), 14., title_color).truncate())
-                                .child(label(text(b, "file").to_owned(), 12., p.muted).truncate()),
-                        )
-                        .child(
-                            label(
-                                if text(b, "vol").is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("Vol. {}", text(b, "vol"))
-                                },
-                                13.,
-                                p.muted,
-                            )
-                            .w(px(72.)),
-                        )
-                        .child(
-                            label(format!("{} pages", text(b, "pages")), 13., p.muted).w(px(68.)),
-                        )
-                        .child(label(format!("{} MB", b["mb"]), 13., p.muted).w(px(88.)))
-                        .child(title(
-                            if self.vine_open && self.tab == 2 {
-                                match self.vine["jobs"][b["id"].to_string()]["state"].as_str() {
-                                    Some("matched") => "Matched",
-                                    Some("pending") => "Pending",
-                                    Some("review") => "Review",
-                                    _ => "Unmatched",
-                                }
-                            } else if shelves::partial(b) {
-                                "In progress"
-                            } else if b["read"] == true {
-                                "Read"
-                            } else {
-                                "Unread"
-                            },
-                            13.,
-                            p.accent,
-                        ));
-                } else {
-                    cell = cell
-                        .flex_col()
-                        .gap(px(if compact { 0. } else { 4. }))
-                        .w(px(tile))
-                        .when(picked, |card| card.bg(rgb(self.icon_colour())))
-                        .child(
-                            div()
-                                .w_full()
-                                .rounded_md()
-                                .overflow_hidden()
-                                .border_2()
-                                .border_color(rgb(if picked { p.accent } else { p.bg }))
-                                .relative()
-                                .child(
-                                    img(self.images[i].clone())
-                                        .w_full()
-                                        .h(px((tile - 12.) * 1.55))
-                                        .rounded_sm(),
-                                )
-                                .when(shelves::partial(b), |card| {
-                                    let fraction = (b["progress"].as_u64().unwrap_or(0) as f32
-                                        + 1.)
-                                        / text(b, "pages").parse::<f32>().unwrap_or(1.).max(1.);
-                                    card.child(
-                                        title(shelves::position(b), 12., 0xffffff)
-                                            .absolute()
-                                            .bottom(px(4.))
-                                            .right_0()
-                                            .rounded_tl_lg()
-                                            .px_2()
-                                            .py_1()
-                                            .bg(rgba(0x101216e6)),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .bottom_0()
-                                            .left_0()
-                                            .w_full()
-                                            .h(px(4.))
-                                            .bg(rgb(0x353942))
-                                            .child(
-                                                div()
-                                                    .h_full()
-                                                    .w(relative(fraction.min(1.)))
-                                                    .bg(rgb(p.accent)),
-                                            ),
-                                    )
-                                }),
-                        )
-                        .child(
-                            title(text(b, "series").to_owned(), 14., title_color)
-                                .mt(px(if compact { 2. } else { 4. }))
-                                .line_height(rems(if compact { 1.08 } else { 1.31 })),
-                        )
-                        .child(
-                            label(
-                                format!(
-                                    "#{}{}{}",
-                                    issue(b),
-                                    if self.look.year && !text(b, "year").is_empty() {
-                                        format!("  ·  {}", text(b, "year"))
-                                    } else {
-                                        String::new()
-                                    },
-                                    if b["favorite"] == true { "   ★" } else { "" }
-                                ),
-                                13.,
-                                if picked { 0xffffff } else { p.muted },
-                            )
-                            .line_height(rems(if compact {
-                                1.
-                            } else {
-                                1.22
-                            })),
-                        );
-                }
-                grid = grid.child(cell)
+            let tile = ((available - 2.) / columns - gap).floor().max(74.);
+            let list = self.tab == 2 || self.list_view;
+            let across = if list { 1 } else { columns as usize };
+            let spacing = if list { 3. } else { gap };
+            if self.grid_columns != across {
+                let bounds = self.ui.bounds.borrow();
+                let viewport = self.grid_scroll.0.borrow().base_handle.bounds();
+                let anchor = bounds.iter().find(|(index, rect)| {
+                    viewport.intersects(rect) && self.selected.is_some_and(|i| self.smart.order.get(*index) == Some(&i))
+                });
+                let first = anchor.or_else(|| bounds.first()).map_or(0, |(index, _)| *index);
+                let strategy = if anchor.is_some() { ScrollStrategy::Center } else { ScrollStrategy::Top };
+                self.grid_columns = across;
+                self.grid_scroll.scroll_to_item_strict(first / across, strategy);
             }
+            let mut grid = div().w_full().flex_1().min_h(px(140.)).overflow_hidden();
+            let scroll = self.grid_scroll.clone();
+            let rows = count.div_ceil(across);
+            let virtual_grid = uniform_list("library-rows", rows,
+                cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                    s.ui.bounds.borrow_mut().clear();
+                    range.map(|r| {
+                        let first = r * across;
+                        let mut row = div().flex().items_start().gap(px(spacing))
+                            .w_full().pb(px(spacing));
+                        for &i in s.smart.order.iter().skip(first).take(across) {
+                            row = row.child(s.library_cell(i, tile, vine_view, cx));
+                        }
+                        s.drag_grid(row, first, cx)
+                    }).collect()
+                })
+            ).track_scroll(&scroll).size_full();
+            grid = grid.relative()
+                .on_mouse_down(MouseButton::Middle, Self::pan_listener(scroll.0.borrow().base_handle.clone(), cx))
+                .child(virtual_grid)
+                .child(self.grid_bar.draw(scroll.0.borrow().base_handle.clone(), p));
             if self.tab != 2 && !self.list_view {
-                grid = grid.on_scroll(cx.listener(move |s, event: &ScrollEvent, w, cx| {
+                let weak = cx.weak_entity();
+                grid = grid.child(canvas(|_, _, _| (), move |bounds, _, w, _| {
+                    w.on_mouse_event(move |event: &ScrollEvent, phase, w, cx| {
+                    if !phase.capture() || !bounds.contains(&event.position) || !event.modifiers.control { return; }
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    let _ = weak.update(cx, |s, cx| {
                     let dy = match event.delta {
                         ScrollDelta::Lines(v) => v.y,
                         ScrollDelta::Pixels(v) => f32::from(v.y),
                     };
-                    if !event.modifiers.control || dy == 0. {
+                    if dy == 0. {
                         return;
                     }
-                    cx.stop_propagation();
                     let old = s.zoom.read(cx).value().start();
                     // Advance far enough to change the rendered column count on narrow windows.
                     let mut next = old;
                     while (available / (next + gap)).floor().max(1.) == columns {
-                        let step = (next + 4. * dy.signum()).clamp(116., 284.);
+                        let step = (next + 4. * dy.signum()).clamp(88., 284.);
                         if step == next {
                             break;
                         }
                         next = step;
                     }
+                    if old == next { return; }
                     s.zoom
                         .update(cx, |slider, cx| slider.set_value(next, w, cx));
                     cx.notify();
-                }));
+                    });
+                    });
+                }).absolute().inset_0());
             }
             body = body.child(
                 col()
                     .id("comic-space")
                     .w_full()
-                    .flex_grow(1.)
-                    .flex_shrink_0()
-                    .child(self.drag_grid(grid, cx))
-                    .child(
-                        div()
-                            .id("grid-bottom")
-                            .test_support()
-                            .h(px(76.))
-                            .flex_shrink_0(),
-                    )
+                    .flex_1()
+                    .min_h(px(160.))
+                    .child(grid)
+                    .child(div().id("grid-bottom").test_support().w(px(52.)).h(px(if n == 0 { 10. } else { 66. })).flex_shrink_0())
                     .on_click(cx.listener(|s, e: &ClickEvent, w, cx| {
                         if let ClickEvent::Mouse(m) = e {
                             let d = m.up.position - m.down.position;
@@ -2655,10 +2857,30 @@ impl Render for Library {
         col()
             .relative()
             .track_focus(&self.grid_focus)
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|s, _, w, cx| s.navigate(false, w, cx)))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|s, _, w, cx| s.navigate(true, w, cx)))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| s.drag_move(e, cx)))
+            .on_mouse_up(MouseButton::Middle, cx.listener(|s, _, _, cx| s.release_pan(cx)))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(|s, _, _, cx| s.release_pan(cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_drag(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_drag(cx)))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.drawer.saving {
+                    if matches!(e.keystroke.key.as_str(),"escape"|"enter") {
+                        if let Err(err)=s.drawer_action(if e.keystroke.key=="escape"{"fd-cancel"}else{"fd-confirm"},w,cx){s.status=err.to_string();}
+                        cx.notify();
+                    }
+                    return;
+                }
+                if s.drawer.open && e.keystroke.key=="escape" && !s.ui.info && !s.detail && !s.look.open && !s.shortcuts && s.ui.pending.is_empty() && s.ui.convert.is_empty() && !s.confirm {
+                    s.drawer.open=false;cx.notify();return;
+                }
+                if s.ui.pan.take().is_some() {
+                    cx.notify();
+                    if e.keystroke.key == "escape" { cx.stop_propagation(); return; }
+                }
                 if s.ui.issue.opening.is_some() {
                     if e.keystroke.key == "escape" {
                         s.ui.issue.opening = None;
@@ -2756,9 +2978,14 @@ impl Render for Library {
                         .min_w_0()
                         .min_h_0()
                         .relative()
-                        .child(body.flex_1().min_h_0())
+                        .child(body.track_scroll(&workspace_scroll)
+                            .on_mouse_down(MouseButton::Middle, Self::pan_listener(workspace_scroll.clone(), cx))
+                            .flex_1().min_h_0())
+                        .children(show_workspace_bar.then(|| self.workspace_bar.draw(workspace_scroll, p)))
                         .children(actions),
-                ),
+                ).relative().when_some(drawer,|container,d| if overlay {
+                    container.child(div().absolute().right_0().top_0().bottom_0().occlude().shadow_lg().child(d))
+                }else{container.child(d)}),
             )
             .child(activity)
             .child(alerts)
@@ -2778,6 +3005,7 @@ impl Render for Library {
                 root.child(self.comic_popup(point, context, info, w, cx))
             })
             .child(self.theme_picker(cx))
+            .when(self.drawer.saving,|root|root.child(self.save_dialog(cx)))
             .when(info && self.ui.issue.opening.is_some(), |r| {
                 r.child(self.open_prompt(cx))
             })
@@ -2790,6 +3018,31 @@ impl Render for Library {
                         cx.notify();
                     }),
                 ))
+            })
+            .when(self.ui.pan.is_some(), |root| {
+                let pointer = self.ui.pointer;
+                let size = w.viewport_size();
+                let follow = |pos: Pixels, edge: Pixels| {
+                    if pos + px(56.) <= edge { pos + px(12.) } else { (pos - px(56.)).max(px(0.)) }
+                };
+                let p = self.palette();
+                let mut marker = div().absolute().left(follow(pointer.x, size.width)).top(follow(pointer.y, size.height))
+                    .size(px(40.)).rounded_full().shadow_md().bg(rgb(p.panel))
+                    .border_1().border_color(rgb(p.muted));
+                for (glyph,x,y) in [("▲",14.,2.),("▼",14.,26.),("◀",2.,14.),("▶",26.,14.)] {
+                    marker = marker.child(div().absolute().left(px(x)).top(px(y)).size(px(10.))
+                        .flex().justify_center().items_center().text_size(px(9.)).text_color(rgb(p.ink)).child(glyph));
+                }
+                marker = marker.child(div().absolute().left(px(16.)).top(px(16.)).size(px(6.)).rounded_full().bg(rgb(p.accent)));
+                root.child(div().absolute().inset_0().size_full().occlude()
+                    .child(marker)
+                    .on_mouse_move(cx.listener(|s,e: &MouseMoveEvent,_,cx| s.drag_move(e,cx)))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|s,_,_,cx| s.release_pan(cx)))
+                    .on_any_mouse_down(cx.listener(|s,_,_,cx| {
+                        s.ui.pan = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    })))
             })
             .when_some(self.ui.rect, |root, r| {
                 root.child(
@@ -2810,32 +3063,47 @@ impl Render for Library {
             )
     }
 }
-fn startup_bounds(db: &Store, cx: &App) -> WindowBounds {
-    restored_bounds(
-        db.window_size().unwrap_or((1320, 880, false)),
-        (940, 600),
-        cx,
-    )
+fn save_geometry(db: &Store, reader: bool, w: &Window, bounds: WindowBounds, cx: &App) -> anyhow::Result<()> {
+    let rect = bounds.get_bounds();
+    let width = f32::from(rect.size.width).round() as u32;
+    let height = f32::from(rect.size.height).round() as u32;
+    let max = matches!(bounds, WindowBounds::Maximized(_));
+    if reader { db.save_reader_size(width,height,max)?; }
+    else { db.save_window_size(width,height,max)?; }
+    if let Some(display) = w.display(cx) {
+        let offset = rect.origin - display.visible_bounds().origin;
+        db.save_window_origin(reader, &display.uuid()?.to_string(), offset.x.into(), offset.y.into())?;
+    }
+    Ok(())
 }
+
+fn fit_window(work: Bounds<Pixels>, requested: Size<Pixels>, offset: Option<Point<Pixels>>) -> Bounds<Pixels> {
+    let fitted = size(requested.width.min(work.size.width), requested.height.min(work.size.height));
+    let dx = work.size.width - fitted.width;
+    let dy = work.size.height - fitted.height;
+    let pos = offset.unwrap_or(point(dx * 0.5, dy * 0.5));
+    Bounds::new(work.origin + point(pos.x.clamp(px(0.),dx),pos.y.clamp(px(0.),dy)), fitted)
+}
+
+fn startup_bounds(db: &Store, cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    restored_bounds(db.window_size().unwrap_or((1320,880,false)), (940,600), db.window_origin(false), cx)
+}
+
 fn restored_bounds(
     (width, height, maximized): (u32, u32, bool),
     minimum: (u32, u32),
+    origin: Option<(String, f32, f32)>,
     cx: &App,
-) -> WindowBounds {
-    let work = cx
-        .primary_display()
-        .map(|display| display.visible_bounds().size)
-        .unwrap_or(size(px(1320.), px(880.)));
-    let restored = size(
-        px(width.max(minimum.0) as f32).min(work.width),
-        px(height.max(minimum.1) as f32).min(work.height),
-    );
-    let bounds = Bounds::centered(None, restored, cx);
-    if maximized {
-        WindowBounds::Maximized(bounds)
-    } else {
-        WindowBounds::Windowed(bounds)
-    }
+) -> (WindowBounds, Option<DisplayId>) {
+    let saved = origin.as_ref().and_then(|(id,_,_)| cx.displays().into_iter()
+        .find(|d| d.uuid().is_ok_and(|uuid| uuid.to_string() == *id)));
+    let offset = saved.as_ref().and(origin).map(|(_,x,y)| point(px(x),px(y)));
+    let display = saved.or_else(|| cx.primary_display());
+    let work = display.as_ref().map(|d| d.visible_bounds())
+        .unwrap_or_else(|| Bounds::new(point(px(0.),px(0.)), size(px(1320.),px(880.))));
+    let rect = fit_window(work, size(px(width.max(minimum.0) as f32),px(height.max(minimum.1) as f32)),offset);
+    let bounds = if maximized { WindowBounds::Maximized(rect) } else { WindowBounds::Windowed(rect) };
+    (bounds, display.map(|d| d.id()))
 }
 fn main() {
     if std::env::args().any(|arg| arg == "--sync-desktop-icon") {
@@ -2885,14 +3153,16 @@ fn main() {
                 }
             })
             .detach();
+            let (placement, display_id) = startup_bounds(&db, cx);
             let options = WindowOptions {
+                display_id,
                 titlebar: Some(TitlebarOptions {
                     title: Some("ComicRack Reforged".into()),
                     appears_transparent: true,
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(940.), px(600.))),
-                window_bounds: Some(startup_bounds(&db, cx)),
+                window_bounds: Some(placement),
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, move |w, cx| {
@@ -2926,14 +3196,8 @@ fn main() {
                             cx.notify();
                             false
                         } else {
-                            let placement = window.window_bounds();
-                            let normal = placement.get_bounds().size;
-                            if let Err(e) = s.db.save_window_size(
-                                f32::from(normal.width).round() as u32,
-                                f32::from(normal.height).round() as u32,
-                                matches!(placement, WindowBounds::Maximized(_)),
-                            ) {
-                                eprintln!("Could not save window size: {e}");
+                            if let Err(e) = save_geometry(&s.db, false, window, window.window_bounds(), cx) {
+                                eprintln!("Could not save library placement: {e}");
                             }
                             true
                         }
@@ -2956,22 +3220,540 @@ mod ui {
     fn size_and_maximized_restore(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let db = Store::fixture();
+            use gpui_kit::{Bounds, point};
             assert_eq!(db.window_size(), None);
+            db.save_window_origin(true,"left",50.,30.).unwrap();
+            db.save_window_origin(false,"right",90.,80.).unwrap();
+            assert_eq!(db.window_origin(true), Some(("left".into(),50.,30.)));
+            assert_eq!(db.window_origin(false), Some(("right".into(),90.,80.)));
+            let work = Bounds::new(point(px(-1920.),px(40.)),size(px(1920.),px(1000.)));
+            let req = size(px(800.),px(600.));
+            assert_eq!(super::fit_window(work,req,Some(point(px(50.),px(30.)))).origin,point(px(-1870.),px(70.)));
+            assert_eq!(super::fit_window(work,req,Some(point(px(-50.),px(800.)))).origin,point(px(-1920.),px(440.)));
+            assert_eq!(super::fit_window(work,req,None).origin,point(px(-1360.),px(240.)));
             db.save_window_size(960, 610, true).unwrap();
             assert!(db.save_window_size(0, 0, false).is_err());
             assert_eq!(db.reader_size(), None);
             db.save_reader_size(680, 990, false).unwrap();
             assert_eq!(db.reader_size(), Some((680, 990, false)));
             assert_eq!(db.window_size(), Some((960, 610, true)));
-            let placement = super::startup_bounds(&db, cx);
+            let placement = super::startup_bounds(&db, cx).0;
             assert!(matches!(placement, gpui_kit::WindowBounds::Maximized(_)));
             assert_eq!(placement.get_bounds().size, size(px(960.), px(610.)));
             db.save_window_size(30000, 20000, false).unwrap();
-            let bounds = super::startup_bounds(&db, cx);
+            let bounds = super::startup_bounds(&db, cx).0;
             assert!(matches!(bounds, gpui_kit::WindowBounds::Windowed(_)));
             assert!(bounds.get_bounds().size.width < px(30000.));
         })
     }
+    #[gpui_kit::test]
+    fn scale_walkthrough(cx: &mut TestAppContext) {
+        if std::env::var("REFORGED_SCALE_TEST").as_deref() != Ok("65000") { return; }
+        assert!(std::env::current_exe().unwrap().parent().unwrap().starts_with(std::env::temp_dir()));
+        cx.update(gpui_kit::init);
+        let mut view = None;
+        let start = std::time::Instant::now();
+        let handle = cx.open_window(size(px(1440.), px(950.)), |w, cx| {
+            let v = cx.new(|cx| Library::new(Store::open().unwrap(), w, cx));
+            view = Some(v.clone());
+            gpui_kit::base::Root::new(v, w, cx)
+        });
+        let v = view.unwrap();
+        cx.update_window(handle.into(), |_, w, cx| {
+            v.update(cx, |s, cx| { s.setup.page = 0; s.tab = 0; s.scope = "All Comics".into(); cx.notify(); });
+            w.render_frame(cx);
+            eprintln!("open + frame {:?} {}", start.elapsed(), v.read(cx).status);
+            assert_eq!(v.read(cx).smart.order.len(), 65000);
+            let mut scopes = vec!["All Comics".to_string(), "Dashboard".to_string()];
+            scopes.extend(v.read(cx).lists.iter().map(|l| format!("list:{}",l["id"])));
+            for scope in scopes {
+                v.update(cx, |s,cx| { s.act(&scope,w,cx).unwrap(); cx.notify(); });
+                w.render_frame(cx);
+                let count = v.read(cx).smart.order.len();
+                if scope.starts_with("list:") {
+                    assert_eq!(count, v.read(cx).counts[&scope]);
+                }
+                let mut frames = Vec::new();
+                for scale in [1.25,1.5,1.,1.5,1.,1.25,1.5,1.] {
+                    let now = std::time::Instant::now();
+                    w.set_scale_factor(scale);
+                    v.update(cx, |_,cx| cx.notify());
+                    w.render_frame(cx);
+                    frames.push(now.elapsed().as_micros());
+                    assert_eq!(v.read(cx).smart.order.len(),count);
+                }
+                eprintln!("{scope} ({count}) scale frames us {frames:?}");
+            }
+            w.click("All Comics",cx);
+            w.render_frame(cx);
+            w.click("pick:0",cx);
+            assert_eq!(v.read(cx).smart.chosen.len(),1);
+            w.click("grid-bottom",cx);
+            assert!(v.read(cx).smart.chosen.is_empty());
+            let columns = v.read(cx).grid_columns;
+            let scroll = v.read(cx).grid_scroll.clone();
+            {
+                use gpui_kit::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton};
+                let handle = scroll.0.borrow().base_handle.clone();
+                let origin = handle.bounds().center();
+                super::navigation::middle_click(origin,w,cx);
+                assert!(v.read(cx).ui.pan.is_some());
+                for sign in [1.,-1.] {
+                    w.dispatch_event(MouseMoveEvent {position:origin+point(px(0.),px(200.*sign)),..Default::default()}.to_platform_input(),cx);
+                    v.update(cx,|s,cx| for _ in 0..100 { assert!(s.pan_tick(cx)); });
+                    w.render_frame(cx);
+                    if sign > 0. { assert!(-handle.offset().y > handle.bounds().size.height * 3.); }
+                    else { assert!(handle.offset().y.abs() < px(1.)); }
+                }
+                super::navigation::middle_click(origin,w,cx);
+                assert!(v.read(cx).ui.pan.is_none());
+                let moved = origin + point(px(0.), px(80.));
+                w.dispatch_event(MouseDownEvent {position:origin,button:MouseButton::Middle,..Default::default()}.to_platform_input(),cx);
+                w.render_frame(cx);
+                w.dispatch_event(MouseMoveEvent {position:moved,pressed_button:Some(MouseButton::Middle),..Default::default()}.to_platform_input(),cx);
+                assert!(v.read(cx).ui.held_pan);
+                w.dispatch_event(MouseUpEvent {position:moved,button:MouseButton::Middle,..Default::default()}.to_platform_input(),cx);
+                w.render_frame(cx);
+                assert!(v.read(cx).ui.pan.is_none());
+                assert!(v.read(cx).smart.chosen.is_empty());
+                let rail = &v.read(cx).grid_bar;
+                let start = rail.thumb.get().expect("painted grid thumb").center();
+                let handle = scroll.0.borrow().base_handle.clone();
+                let end = point(start.x, handle.bounds().bottom() - px(1.));
+                w.dispatch_event(MouseDownEvent { position:start, button:MouseButton::Left, ..Default::default() }.to_platform_input(),cx);
+                w.render_frame(cx);
+                w.dispatch_event(MouseMoveEvent { position:end, pressed_button:Some(MouseButton::Left), ..Default::default() }.to_platform_input(),cx);
+                w.render_frame(cx);
+                w.dispatch_event(MouseUpEvent { position:end, button:MouseButton::Left, ..Default::default() }.to_platform_input(),cx);
+                w.render_frame(cx);
+                assert!(v.read(cx).ui.bounds.borrow().iter().any(|(i,_)| *i == 64999), "drag to end");
+                assert!(v.read(cx).grid_bar.thumb.get().unwrap().bottom() >= handle.bounds().bottom() - px(2.));
+            }
+            w.click("Dashboard",cx);
+            w.render_frame(cx);
+            // Reading activity can add shelves above Recently Added.
+            let workspace = v.read(cx).visits.test_workspace();
+            workspace.set_offset(point(px(0.), -workspace.max_offset().y));
+            v.update(cx, |_,cx| cx.notify());
+            w.render_frame(cx);
+            w.click("recent-next",cx);
+            assert!(v.read(cx).collection.shelf_start[0] > 0);
+            w.click("recent-prev",cx);
+            assert_eq!(v.read(cx).collection.shelf_start[0], 0);
+            w.click("All Comics",cx);
+            w.render_frame(cx);
+            let scroll = v.read(cx).grid_scroll.clone();
+            let next = std::time::Instant::now();
+            for index in [120, 32500, 64999] {
+                scroll.scroll_to_item_strict(index / columns, super::ScrollStrategy::Top);
+                v.update(cx, |_,cx| cx.notify());
+                w.render_frame(cx);
+                let bounds = v.read(cx).ui.bounds.borrow();
+                assert!(bounds.iter().any(|(i,_)| *i == index), "missing {index}");
+                assert!(bounds.len() < 120);
+            }
+            eprintln!("three scroll jumps {:?}, covers {}", next.elapsed(), v.read(cx).images.borrow().len());
+            assert!(v.read(cx).images.borrow().len() <= Library::COVER_LIMIT);
+            let handle = scroll.0.borrow().base_handle.clone();
+            scroll.scroll_to_item_strict(32500 / columns, super::ScrollStrategy::Top);
+            v.update(cx, |_,cx| cx.notify());
+            w.render_frame(cx);
+            let target = 32500 + columns;
+            let idx = v.read(cx).smart.order[target];
+            w.click(gpui_kit::SharedString::from(format!("pick:{idx}")), cx);
+            for (limit, dy) in [(284.,1.), (88.,-1.)] {
+                let zoom = v.read(cx).zoom.clone();
+                zoom.update(cx, |slider,cx| slider.set_value(limit, w, cx));
+                w.render_frame(cx);
+                assert!(v.read(cx).ui.bounds.borrow().iter().any(|(i,r)| *i == target && handle.bounds().intersects(r)), "zoom {limit}");
+                let before = handle.offset();
+                w.dispatch_event(ScrollEvent {
+                    position: handle.bounds().center(),
+                    delta: ScrollDelta::Lines(point(0.,dy)),
+                    modifiers: gpui_kit::Modifiers { control: true, ..Default::default() },
+                    ..Default::default()
+                }.to_platform_input(),cx);
+                w.render_frame(cx);
+                assert_eq!(handle.offset(),before);
+            }
+            let before = handle.offset();
+            v.update(cx, |s,cx| {
+                s.ui.start = Some(handle.bounds().center());
+                s.ui.start_offset = before.y;
+                s.ui.pointer = handle.bounds().bottom_right();
+                for _ in 0..40 { s.drag_update(true,cx); }
+                s.end_drag(cx);
+            });
+            w.render_frame(cx);
+            assert!(handle.offset().y < before.y - handle.bounds().size.height);
+            assert!(v.read(cx).smart.chosen.len() > v.read(cx).grid_columns);
+            v.update(cx, |s,cx| { s.act("sel-all",w,cx).unwrap(); cx.notify(); });
+            w.render_frame(cx);
+            assert_eq!(v.read(cx).smart.chosen.len(),65000);
+            v.update(cx, |s,cx| { s.act("sel-clear",w,cx).unwrap(); cx.notify(); });
+            let stress = std::env::var("REFORGED_SOAK").as_deref() == Ok("1");
+            if stress {
+                for mode in ["grid", "list"] {
+                    w.click(mode, cx);
+                    w.render_frame(cx);
+                    let stride = if mode == "list" { 1 } else { v.read(cx).grid_columns };
+                    let scroll = v.read(cx).grid_scroll.clone();
+                    for pass in 0..8 {
+                        for step in 0..200 {
+                            let pos = if pass % 2 == 0 { step } else { 199 - step };
+                            scroll.scroll_to_item_strict((64999 * pos / 199) / stride, super::ScrollStrategy::Top);
+                            v.update(cx, |_,cx| cx.notify());
+                            w.render_frame(cx);
+                        }
+                        eprintln!("soak {mode} {pass} covers {}", v.read(cx).images.borrow().len());
+                        assert!(v.read(cx).images.borrow().len() <= Library::COVER_LIMIT);
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                }
+                w.click("grid",cx);
+            }
+            // In-memory only. Keep the same books, results and UI workload across profiles.
+            if let Ok(profile) = std::env::var("REFORGED_SEARCH_PROFILE") {
+                assert!(matches!(profile.as_str(), "sparse" | "credits" | "prose"));
+                if profile != "sparse" {
+                    v.update(cx, |s, cx| {
+                        for (i, book) in s.books.iter_mut().enumerate() {
+                            let writer = book["writer"].as_str().unwrap_or_default();
+                            book["writer"] = format!("{writer}, Maya Chen, Elliot Reed").into();
+                            for (key, names) in [
+                                ("penciller", "Ren Flores, Lena Park"),
+                                ("inker", "Ana Costa, Tariq Bell"),
+                                ("cover_artist", "Ren Flores, Kira Hart, Noa Patel"),
+                                ("colorist", "Ravi Shah, Tessa Moore"),
+                                ("letterer", "Morgan Cruz, Erin Wu"),
+                                ("editor", "Iris Lane, Jude Stone"),
+                                ("characters", "The Courier, Sparrow, North Star, The Watchmaker, Night Signal, Juniper, Brass, Arrowhead"),
+                            ] { book[key] = names.into(); }
+                            let story = "The Last Dispatch";
+                            let issue = format!("Dispatch {}. ", (b'A' + (i % 26) as u8) as char) +
+                                &"The courier crosses the river before dawn. A torn map points the crew toward a locked station, where the last train waits for a signal that never comes. ".repeat(5);
+                            let series = "In a city divided by the tide, a team of messengers carries letters between districts. Each delivery uncovers a piece of the past and tests the trust that holds the team together. ".repeat(3);
+                            book["story_arc"] = story.into();
+                            if profile == "prose" {
+                                book["summary"] = issue.into();
+                                book["series_description"] = series.into();
+                            }
+                        }
+                        s.search_hits = None;
+                        cx.notify();
+                    });
+                    w.render_frame(cx);
+                }
+                let input = v.read(cx).search.clone();
+                if stress && profile == "prose" {
+                    for round in 0..11 {
+                        if round == 6 {
+                            v.update(cx, |s,cx| {
+                                s.books[0]["summary"] = "quasarprobe".into();
+                                s.search_hits = None;
+                                cx.notify();
+                            });
+                        }
+                        for q in ["s","se","ser","series","series 0","series 02","series 021","Flores","messengers","quasarprobe"] {
+                            let now = std::time::Instant::now();
+                            input.update(cx, |input,cx| input.set_value(q,w,cx));
+                            w.render_frame(cx);
+                            let count = v.read(cx).smart.order.len();
+                            if q == "quasarprobe" { assert_eq!(count, usize::from(round >= 6)); }
+                            eprintln!("latency {round} {} {} {count}", q.replace(' ', "_"), now.elapsed().as_micros());
+                        }
+                    }
+                }
+                for query in ["s", "se", "ser", "seri", "series", "series 0", "series 02", "series 021", "Flores", "messengers"] {
+                    let start = std::time::Instant::now();
+                    input.update(cx, |q,cx| q.set_value(query,w,cx));
+                    w.render_frame(cx);
+                    let n = v.read(cx).smart.order.len();
+                    eprintln!("profile {profile} {query} {} {n}", start.elapsed().as_millis());
+                    if query == "Flores" { assert_eq!(n, if profile == "sparse" { 0 } else { 65000 }); }
+                    if query == "messengers" { assert_eq!(n, if profile == "prose" { 65000 } else { 0 }); }
+                }
+            }
+            let input = v.read(cx).search.clone();
+            w.click("Dashboard",cx);
+            input.update(cx, |q,cx| q.set_value(r#""Series 021" +#22"#,w,cx));
+            w.render_frame(cx);
+            assert_eq!(v.read(cx).scope,"Search Results");
+            assert_eq!(v.read(cx).smart.order.len(),1);
+            input.update(cx, |q,cx| q.set_value("",w,cx));
+            w.render_frame(cx);
+            assert_eq!(v.read(cx).scope,"Dashboard");
+            w.click("All Comics",cx);
+            let search = std::time::Instant::now();
+            for query in [r#""Series 021""#, r#""Series 021" -#21"#, "Series 21", "Series 21 -#21", "Series 21 +#22", "Series 21 +22"] {
+                input.update(cx, |q,cx| q.set_value(query,w,cx));
+                w.render_frame(cx);
+                let app = v.read(cx);
+                assert_eq!(app.sorting, super::RELEVANCE);
+                let hits = &app.smart.order;
+                assert!(!hits.is_empty());
+                eprintln!("{query} matched {}",hits.len());
+                if query.starts_with('"') {
+                    assert_eq!(hits.len(), if query.contains('-') {99} else {100});
+                    assert!(hits.iter().all(|&i| super::text(&app.books[i],"series") == "Series 021"));
+                } else {
+                    for name in ["Series 021","Series 121","Series 210"] {
+                        assert!(hits.iter().any(|&i| super::text(&app.books[i],"series") == name),"{query}: {name}");
+                    }
+                    if query == "Series 21" {
+                        assert!(super::text(&app.books[hits[0]],"series").contains("21"));
+                    }
+                }
+                if query.ends_with("-#21") { assert!(hits.iter().all(|&i| super::issue(&app.books[i]) != "21")); }
+                if query.ends_with("+#22") { assert!(hits.iter().all(|&i| super::issue(&app.books[i]) == "22")); }
+            }
+            input.update(cx, |q,cx| q.set_value("Series 649",w,cx));
+            w.render_frame(cx);
+            eprintln!("seven searches {:?} results {}", search.elapsed(), v.read(cx).smart.order.len());
+            assert_eq!(v.read(cx).smart.order.len(),100);
+            assert_eq!(v.read(cx).grid_scroll.logical_scroll_top_index(),0);
+            w.click("sort",cx);
+            w.click("sort:4",cx);
+            assert_eq!(v.read(cx).sorting,4);
+            w.click("reverse",cx);
+            assert_eq!(super::issue(&v.read(cx).books[v.read(cx).smart.order[0]]),"100");
+            w.click("reverse",cx);
+            w.click("sort",cx);
+            w.click("sort:0",cx);
+            let filtered = v.read(cx).grid_scroll.clone();
+            filtered.scroll_to_item_strict(6, super::ScrollStrategy::Top);
+            v.update(cx, |_,cx| cx.notify());
+            w.render_frame(cx);
+            let offset = filtered.0.borrow().base_handle.offset();
+            assert!(offset.y < px(0.));
+            w.click("Dashboard",cx);
+            super::navigation::side_button(false,w,cx);
+            assert_eq!(v.read(cx).scope,"Search Results");
+            assert_eq!(&*input.read(cx).value(),"Series 649");
+            assert_eq!(v.read(cx).smart.order.len(),100);
+            assert_eq!(v.read(cx).grid_scroll.0.borrow().base_handle.offset(),offset);
+            super::navigation::side_button(true,w,cx);
+            assert_eq!(v.read(cx).scope,"Dashboard");
+            super::navigation::side_button(false,w,cx);
+            w.click("Unread",cx);
+            super::navigation::side_button(true,w,cx);
+            assert_eq!(v.read(cx).scope,"Unread");
+            super::navigation::side_button(false,w,cx);
+            assert_eq!(v.read(cx).scope,"Search Results");
+            v.update(cx, |s,cx| {
+                s.act("ci-run:0",w,cx).unwrap();
+                cx.notify();
+            });
+            w.render_frame(cx);
+            use gpui_kit::{ScrollEvent,ScrollDelta,point,InputEvent};
+            let anchor = v.read(cx).ui.issue.pane.bounds().center();
+            super::navigation::middle_click(anchor,w,cx);
+            let page = match &v.read(cx).ui.pan {
+                Some((_,super::interaction::PanTarget::Scroll(handle))) => handle.clone(),
+                _ => panic!("expected a vertical series page"),
+            };
+            let before = page.offset();
+            w.dispatch_event(gpui_kit::MouseMoveEvent { position:anchor + point(px(0.),px(200.)), ..Default::default() }.to_platform_input(),cx);
+            v.update(cx, |s,cx| for _ in 0..20 { assert!(s.pan_tick(cx)); });
+            w.render_frame(cx);
+            assert!(page.offset().y < before.y);
+            super::navigation::middle_click(anchor,w,cx);
+            w.dispatch_event(ScrollEvent {
+                position: anchor,
+                delta: ScrollDelta::Lines(point(0.,-500.)),
+                ..Default::default()
+            }.to_platform_input(),cx);
+            w.render_frame(cx);
+        }).unwrap();
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            let page = v.read(cx).ui.issue.pane.clone();
+            let before_pick = page.offset();
+            let last = *v.read(cx).collection.runs[0].books.last().unwrap();
+            w.click(gpui_kit::SharedString::from(format!("ci-file-local-{last}")),cx);
+            assert_eq!(v.read(cx).selected,Some(last));
+            assert_eq!(v.read(cx).ui.issue.tab,4);
+            w.render_frame(cx);
+            assert!(before_pick.y < px(0.));
+            assert_eq!(v.read(cx).ui.issue.pane.offset(),before_pick);
+            w.press("escape",cx);
+            v.update(cx, |s,cx| { s.act("Manage",w,cx).unwrap(); cx.notify(); });
+            w.render_frame(cx);
+            w.click("locations",cx);
+            assert!(v.read(cx).show_locations);
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn recently_released_is_independent_of_add_order(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut view = None;
+        let handle = cx.open_window(size(px(1460.), px(1450.)), |w, cx| {
+            let v = cx.new(|cx| Library::new(Store::fixture(), w, cx));
+            view = Some(v.clone());
+            gpui_kit::base::Root::new(v, w, cx)
+        });
+        let v = view.unwrap();
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            w.click("pref-quick",cx);
+            assert!(w.try_find("all-releases").is_none());
+            v.update(cx, |s,cx| {
+                s.books = (0..23).map(|n| {
+                    let mut book = s.books[0].clone();
+                    book["id"] = (1000+n).into();
+                    if n < 22 { book["store_date"] = format!("2024-12-{:02}",22-n).into(); }
+                    book
+                }).collect();
+                s.collection.invalidate_dashboard();
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert!(w.try_find("card-recent-22").is_some());
+            assert!(w.try_find("card-released-0").is_some());
+            assert!(w.try_find("card-released-21").is_none());
+            w.click("recent-next",cx);
+            v.update(cx, |s,cx| { s.collection.slides = [None; 2]; cx.notify(); });
+            w.render_frame(cx);
+            assert!(w.try_find("card-recent-22").is_none());
+            assert!(w.try_find("card-recent-15").is_some());
+            assert!(w.try_find("card-released-0").is_some());
+            w.click("released-next",cx);
+            w.click("released-next",cx);
+            v.update(cx, |s,cx| { s.collection.slides = [None; 2]; cx.notify(); });
+            w.render_frame(cx);
+            assert!(w.try_find("card-released-19").is_some());
+            w.click("released-next",cx);
+            w.click("released-prev",cx);
+            v.update(cx, |s,cx| { s.collection.slides = [None; 2]; cx.notify(); });
+            w.render_frame(cx);
+            assert!(w.try_find("card-released-7").is_some());
+            w.click("released-prev",cx);
+            v.update(cx, |s,cx| { s.collection.slides = [None; 2]; cx.notify(); });
+            w.render_frame(cx);
+            assert!(w.try_find("card-released-0").is_some());
+            assert!(w.try_find("card-recent-15").is_some());
+            w.click("all-releases", cx);
+            assert_eq!(v.read(cx).scope,"Recently Released");
+            assert_eq!(v.read(cx).smart.order,(0..22).collect::<Vec<_>>());
+            w.click("reverse",cx);
+            assert_eq!(v.read(cx).smart.order[0],21);
+            w.click("Dashboard",cx);
+            assert_eq!(v.read(cx).scope,"Dashboard");
+        }).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn dashboard_stack_layout(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        for width in [940., 1900.] {
+            let mut view = None;
+            let handle = cx.open_window(size(px(width), px(1100.)), |w, cx| {
+                let v = cx.new(|cx| Library::new(Store::fixture(), w, cx));
+                view = Some(v.clone());
+                gpui_kit::base::Root::new(v, w, cx)
+            });
+            let v = view.unwrap();
+            cx.update_window(handle.into(), |_, w, cx| {
+                w.render_frame(cx);
+                w.click("pref-quick", cx);
+                v.update(cx, |s,cx| {
+                    s.books = (0..6).map(|n| {
+                        let mut b = s.books[0].clone();
+                        b["id"] = (1000+n).into();
+                        b["read"] = false.into();
+                        b["progress"] = 1.into();
+                        b
+                    }).collect();
+                    s.collection.invalidate_dashboard();
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                let front = w.find("next-up-1").bounds();
+                let rear = w.find("next-up-5").bounds();
+                let chart = w.find("reading-ring").bounds();
+                assert_eq!(front.size, rear.size);
+                assert_eq!(front.origin.y, rear.origin.y);
+                assert!(rear.right() < px(width) && chart.right() <= px(width));
+                assert!(!rear.intersects(&chart));
+                if width > 1500. { assert!(front.origin.x < px(width * 0.56)); }
+                w.click_at("next-up-5", gpui_kit::point(px(100.), px(70.)),cx);
+                assert_eq!(v.read(cx).selected, Some(5));
+                w.press("escape",cx);
+                v.update(cx, |s,cx| {
+                    for n in 6..28 {
+                        let mut book = s.books[0].clone();
+                        book["id"] = (1000+n).into();
+                        s.books.push(book);
+                    }
+                    s.collection.invalidate_dashboard();
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                assert!(w.try_find("next-up-17").is_none());
+                let cover_id = |i: usize| gpui_kit::SharedString::from(format!("next-up-{i}"));
+                let hidden = (2..=17).find(|&i| w.try_find(cover_id(i)).is_none()).unwrap();
+                v.update(cx, |s,cx| {
+                    s.books[0]["read"] = true.into();
+                    s.collection.invalidate_dashboard();
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                assert!(w.try_find("next-up-1").is_none());
+                let back = w.find(cover_id(hidden)).bounds();
+                assert!(!back.intersects(&w.find("reading-ring").bounds()));
+                w.click_at(cover_id(hidden), gpui_kit::point(px(100.), px(70.)),cx);
+                assert_eq!(v.read(cx).selected, Some(hidden));
+            }).unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn search_categories_walkthrough(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mut view = None;
+        let handle = cx.open_window(size(px(1280.), px(950.)), |w, cx| {
+            let v = cx.new(|cx| Library::new(Store::fixture(), w, cx));
+            view = Some(v.clone());
+            gpui_kit::base::Root::new(v, w, cx)
+        });
+        let v = view.unwrap();
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            w.click("pref-quick", cx);
+            assert_eq!(v.read(cx).scope, "Dashboard");
+            v.update(cx, |s, _| {
+                for id in [9001, 9002] {
+                    let mut b = s.books[0].clone();
+                    b["id"] = id.into();
+                    s.books.push(b);
+                }
+                s.books[0]["series"] = "Starlight".into();
+                s.books[1]["characters"] = "Starlight".into();
+                s.books[2]["summary"] = "The last Starlight returns.".into();
+            });
+            let input = v.read(cx).search.clone();
+            input.update(cx, |q,cx| q.set_value("Starlight",w,cx));
+            w.render_frame(cx);
+            assert_eq!(v.read(cx).smart.order,[0,1,2]);
+            w.click("match-Characters",cx);
+            assert_eq!(v.read(cx).smart.order,[1]);
+            w.click("list",cx);
+            w.click("match-Description",cx);
+            assert_eq!(v.read(cx).smart.order,[2]);
+            w.click("match-All",cx);
+            assert_eq!(v.read(cx).smart.order,[0,1,2]);
+            w.click("match-Series",cx);
+            input.update(cx, |q,cx| q.set_value("returns",w,cx));
+            w.render_frame(cx);
+            assert_eq!(v.read(cx).smart.order,[2]);
+            assert_eq!(v.read(cx).match_group,None);
+            input.update(cx, |q,cx| q.set_value("",w,cx));
+            w.render_frame(cx);
+            assert_eq!(v.read(cx).scope,"Dashboard");
+        }).unwrap();
+    }
+
     #[gpui_kit::test]
     fn collection_walkthrough(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
@@ -2990,6 +3772,8 @@ mod ui {
             w.click("stat-Series & volumes", cx);
             w.click("run-0", cx);
             assert!(!v.read(cx).collection.key.is_empty());
+            let pane = &v.read(cx).ui.issue.pane;
+            assert_eq!(pane.max_offset().y, px(0.), "local series, {:?}", pane.bounds());
             let i = v.read(cx).collection.runs[0].books[0];
             w.click(
                 gpui_kit::SharedString::from(format!("ci-file-local-{i}")),
@@ -2999,6 +3783,18 @@ mod ui {
             w.press("escape", cx);
             w.click("run-0", cx);
             w.click("tab-0", cx);
+            let read = w.find("issue-read").bounds();
+            let tabs = w.find("tab-0").bounds();
+            for tab in ["tab-1", "tab-2", "tab-3", "tab-4", "tab-0"] {
+                w.click(tab, cx);
+                w.render_frame(cx);
+                assert_eq!(w.find("issue-read").bounds(), read, "{tab}");
+                assert_eq!(w.find("tab-0").bounds(), tabs, "{tab}");
+            }
+            w.click("issue-edit", cx);
+            w.render_frame(cx);
+            assert_eq!(w.find("issue-save").bounds().origin, read.origin);
+            w.click("issue-cancel", cx);
             w.click("tab-4", cx);
             assert_eq!(v.read(cx).ui.issue.tab, 4);
             v.update(cx,|s,cx|{
@@ -3008,6 +3804,8 @@ mod ui {
                 cx.notify();
             });
             w.render_frame(cx);
+            let pane = &v.read(cx).ui.issue.pane;
+            assert_eq!(pane.max_offset().y, px(0.), "verified series, {:?}", pane.bounds());
             w.click("ci-tab:2",cx);
             assert_eq!(v.read(cx).ui.issue.tab,4);
             assert!(v.read(cx).running.is_none());
@@ -3019,7 +3817,7 @@ mod ui {
                 let mut b=s.books[i].clone();
                 b["id"]=9999.into();
                 s.books.push(b);
-                s.images.push(s.images[i].clone());
+
                 s.collection.index(&s.books,serde_json::Value::Null);
                 cx.notify();
             });
@@ -3029,9 +3827,12 @@ mod ui {
             w.click("ci-cancel:0",cx);
             assert!(v.read(cx).ui.pending.is_empty());
             w.click("Filters", cx);
-            w.click("ci-facet:6", cx);
-            w.click("ci-option-0", cx);
-            w.click("ci-clear:6", cx);
+            assert!(v.read(cx).drawer.open);
+            w.click("fd-option-6-0",cx);
+            assert!(v.read(cx).collection.root.filters.contains_key(&6));
+            w.click("fd-close",cx);
+            w.click("fd-chip-6-0",cx);
+            assert!(v.read(cx).collection.root.filters.is_empty());
             w.click("All Comics", cx);
             assert_eq!(v.read(cx).scope, "All Comics");
         })
@@ -3560,6 +4361,106 @@ mod ui {
         .unwrap();
     }
     #[gpui_kit::test]
+    fn metadata_desktop(cx: &mut TestAppContext) {
+        use std::{fs, io::{Read, Write}, time::Duration};
+        // The actual background job opens its own executable-relative database.
+        // Run in a fresh directory so it cannot see a developer's catalogue.
+        let exe = std::env::current_exe().unwrap();
+        if exe.file_name().unwrap() != "metadata-smoke.exe" {
+            let temp = tempfile::tempdir().unwrap();
+            let child = temp.path().join("metadata-smoke.exe");
+            fs::copy(exe, &child).unwrap();
+            for phase in ["enabled", "disabled"] {
+                let result = std::process::Command::new(&child)
+                    .args(["--exact", "ui::metadata_desktop", "--nocapture"])
+                    .env("REFORGED_METADATA_TEST", phase)
+                    .status().unwrap();
+                assert!(result.success(), "{phase} metadata test failed");
+            }
+            return;
+        }
+        let enabled = std::env::var("REFORGED_METADATA_TEST").unwrap() == "enabled";
+        let root = exe.parent().unwrap().join("ReforgedData/Inbox");
+        let file = root.join("Example 001.cbz");
+        if enabled {
+            fs::create_dir_all(&root).unwrap();
+            let mut zip = zip::ZipWriter::new(fs::File::create_new(&file).unwrap());
+            zip.start_file("cover.png", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(include_bytes!("../assets/icon.png")).unwrap();
+            zip.finish().unwrap();
+        }
+        let db = Store::open().unwrap();
+        if enabled {
+            db.scan(Some(&root), &|_,_,_| {}).unwrap();
+            db.finish_setup(None).unwrap();
+        }
+        assert_eq!(db.auto_metadata(), enabled);
+        let before = fs::read(&file).unwrap();
+        let title = if enabled { "Embedded title" } else { "Catalogue only" };
+        cx.update(gpui_kit::init);
+        let mut view = None;
+        let handle = cx.open_window(size(px(1140.), px(880.)), |w, cx| {
+            let v = cx.new(|cx| Library::new(db, w, cx));
+            view = Some(v.clone());
+            gpui_kit::base::Root::new(v, w, cx)
+        });
+        let v = view.unwrap();
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            w.click("All Comics", cx);
+            w.double_click("pick:0", cx);
+            w.click("issue-edit", cx);
+            if enabled {
+                w.click("issue-custom-add", cx);
+                let (key,value)=v.read(cx).ui.issue.custom[0].clone();
+                key.update(cx,|e,cx|e.set_value("Box",w,cx));
+                value.update(cx,|e,cx|e.set_value("Shelf 12",w,cx));
+            } else {
+                assert_eq!(v.read(cx).books[0]["custom"]["Box"],"Shelf 12");
+            }
+            let input = v.read(cx).ui.issue.editing[2].clone();
+            input.update(cx, |q, cx| q.set_value(title, w, cx));
+            w.click("issue-save", cx);
+            assert_eq!(v.read(cx).books[0]["title"], title);
+            assert_eq!(fs::read(&file).unwrap(), before);
+            w.press("escape", cx);
+            v.update(cx, |_, cx| Library::watch_import(cx));
+        }).unwrap();
+        cx.run_until_parked();
+        // SQLite uses wall time. GPUI timers use the test clock.
+        std::thread::sleep(Duration::from_secs(4));
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        for _ in 0..150 {
+            if cx.update(|cx| v.read(cx).running.is_none()) { break; }
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        cx.update(|cx| {
+            let s = v.read(cx);
+            assert!(s.running.is_none());
+            assert!(!s.db.metadata_due());
+            assert_eq!(s.db.metadata_failures(), 0);
+            assert_eq!(s.db.call("books", &[]).unwrap()[0]["title"], title);
+            assert_eq!(s.db.call("books",&[]).unwrap()[0]["custom"]["Box"],"Shelf 12");
+            let writes = s.history.iter().filter(|e| e.notification() == "Writing CBZ Metadata finished").count();
+            assert_eq!(writes, usize::from(enabled), "{}", s.status);
+            if enabled {
+                assert!(s.history[0].short().contains("1 CBZ files updated"));
+                s.db.set_auto_metadata(false).unwrap();
+            } else {
+                assert_eq!(fs::read(&file).unwrap(), before);
+            }
+        });
+        let mut xml = String::new();
+        zip::ZipArchive::new(fs::File::open(file).unwrap()).unwrap()
+            .by_name("ComicInfo.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert!(!xml.contains("Shelf 12"));
+        assert!(xml.contains("<Title>Embedded title</Title>"), "{xml}");
+    }
+
+    #[gpui_kit::test]
     fn issue_navigation_and_edits(cx: &mut TestAppContext) {
         use std::io::Write;
         let db = Store::fixture();
@@ -3593,10 +4494,31 @@ mod ui {
             gpui_kit::base::Root::new(v, w, cx)
         });
         let v = view.unwrap();
+        v.update(cx, |s, _| {
+            let first = s.cover_image(0);
+            let second = s.cover_image(1);
+            s.books.swap(0, 1);
+
+            s.books[0]["stamp"] = "outdated".into();
+            assert!(!std::sync::Arc::ptr_eq(&second, &s.cover_image(0)));
+            s.reload().unwrap();
+            assert!(std::sync::Arc::ptr_eq(&first, &s.cover_image(0)));
+        });
         cx.update_window(handle.into(), |_, w, cx| {
             w.render_frame(cx);
             w.click("pref-quick", cx);
+            assert_eq!(v.read(cx).scope, "Dashboard");
+            w.click("All Comics", cx);
+            assert!(w.try_find("details").is_none());
+            v.update(cx, |s,cx| s.act("details",w,cx).unwrap());
+            assert!(!v.read(cx).ui.info);
             w.click("list", cx);
+            assert!(w.try_find("details").is_none());
+            w.right_click("pick:1", cx);
+            w.click("cmd-details", cx);
+            assert_eq!(v.read(cx).selected,Some(1));
+            assert!(v.read(cx).ui.info);
+            w.click("back",cx);
             w.click("pick:0", cx);
             w.right_click("pick:1", cx);
             w.click("toolbar-space", cx);
@@ -3621,23 +4543,52 @@ mod ui {
             assert!(v.read(cx).ui.comic_menu.is_some());
             w.press("escape", cx);
             assert!(v.read(cx).ui.comic_menu.is_none());
-            w.click("details", cx);
+            w.right_click("pick:1", cx);
+            w.click("cmd-details", cx);
+            assert!(v.read(cx).ui.info);
+            assert_eq!(v.read(cx).selected, Some(1));
             w.click("issue-more", cx);
             w.click("cmd-flow-quick", cx);
             assert_eq!(v.read(cx).flow.preview.as_ref().unwrap().0.books.len(), 1);
             w.click("Library", cx);
             w.click("All Comics", cx);
             w.double_click("pick:0", cx);
+            super::navigation::side_button(false,w,cx);
+            assert!(!v.read(cx).ui.info);
+            super::navigation::side_button(true,w,cx);
+            assert!(v.read(cx).ui.info);
+            assert_eq!(v.read(cx).selected,Some(0));
             w.scroll(
                 "cover-strip",
                 gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -1.)),
                 cx,
             );
+            assert_eq!(v.read(cx).ui.issue.strip, Some(1), "wheel over strip without click");
+            w.render_frame(cx);
+            // The bottom edge of the strip may sit below the fold on a short window.
+            w.scroll("issue-more", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -20.)), cx);
+            w.render_frame(cx);
+            let anchor = v.read(cx).ui.issue.bar.thumb.get().unwrap().center() - gpui_kit::point(px(0.),px(65.));
+            super::navigation::middle_click(anchor,w,cx);
+            v.update(cx, |s,cx| {
+                s.ui.pointer = anchor + gpui_kit::point(px(150.),px(0.));
+                for _ in 0..20 { assert!(s.pan_tick(cx)); }
+            });
+            assert!(v.read(cx).ui.issue.strip.unwrap() > 1);
+            super::navigation::middle_click(anchor,w,cx);
+            w.render_frame(cx);
+            super::navigation::drag_right(v.read(cx).ui.issue.bar.clone(),w,cx);
+            assert!(v.read(cx).ui.issue.strip.unwrap() > 1);
+            w.click("issue-recenter", cx);
+            assert_eq!(v.read(cx).ui.issue.strip, None);
+            w.scroll("cover-strip", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -1.)), cx);
+            w.render_frame(cx);
             assert_eq!(v.read(cx).selected, Some(0));
             w.click("issue-more", cx);
             w.press("escape", cx);
             assert!(v.read(cx).ui.info);
             w.click("thumb-7", cx);
+            assert_eq!(v.read(cx).ui.issue.strip,Some(1));
             w.click("sel-fav", cx);
             assert_eq!(
                 v.read(cx).favourite_action(true),
@@ -3731,6 +4682,13 @@ mod ui {
             w.click("look-reader-reset", cx);
             w.click("look-reader-ask", cx);
             assert!(v.read(cx).db.reader_close_action().is_empty());
+            w.scroll("pref-open", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -50.)), cx);
+            w.render_frame(cx);
+            assert!(v.read(cx).db.auto_metadata());
+            w.click("auto-metadata", cx);
+            assert!(!v.read(cx).db.auto_metadata());
+            w.click("auto-metadata", cx);
+            assert!(v.read(cx).db.auto_metadata());
             w.click("look-settings", cx);
             w.double_click("pick:0", cx);
             w.click("issue-read", cx);
@@ -3848,6 +4806,8 @@ mod ui {
             w.click("look-settings",cx);
             w.click("look-reset",cx);
             w.click("look-close",cx);
+            assert_eq!(v.read(cx).scope, "Dashboard");
+            w.click("All Comics", cx);
             assert!(v.read(cx).look.compact && !v.read(cx).look.open);
             {
                 use gpui_kit::{ScrollEvent,ScrollDelta,point,Modifiers,InputEvent};
@@ -3884,7 +4844,7 @@ mod ui {
                 w.click("grid-bottom",cx);
                 w.render_frame(cx);
                 w.click("pick:0",cx);
-                assert_eq!(v.read(cx).smart.chosen.len(),1,"mode {mode}");
+                assert_eq!(v.read(cx).smart.chosen.len(),1,"mode {mode}, bounds {:?}, status {}",v.read(cx).ui.bounds.borrow(),v.read(cx).status);
                 w.render_frame(cx);
                 w.click("grid-bottom",cx);
                 assert!(v.read(cx).smart.chosen.is_empty());
@@ -3896,9 +4856,8 @@ mod ui {
             assert_eq!(v.read(cx).sorting, 1);
             assert!(v.read(cx).descending);
             assert!(!v.read(cx).activity);
+            w.double_click("pick:0", cx);
             for button in [
-                "pick:0",
-                "details",
                 "sel-fav",
                 "sel-read",
                 "back",
@@ -3970,7 +4929,7 @@ mod ui {
                 let id=s.books[0]["id"].to_string();
                 s.vine["jobs"][&id]=serde_json::json!({"state":"review","rows":[{"issue":{"id":99,"issue_number":"1"}}],"reason":"Partial results · check manually"});
                 s.scopes[&id]="one".into();
-                let mut another=s.books[0].clone();another["id"]=99999.into();s.books.push(another);s.images.push(s.images[0].clone());
+                let mut another=s.books[0].clone();another["id"]=99999.into();s.books.push(another);
                 let second="99999";
                 s.scopes[second]="one".into();
                 cx.notify();
@@ -3995,7 +4954,7 @@ mod ui {
             w.click("skip-issue",cx);
             assert!(v.read(cx).reviewing && v.read(cx).queue().is_empty());
             assert_eq!(v.read(cx).review_count(),1);
-            v.update(cx,|s,_|{s.running=None;s.books.pop();s.images.pop();});
+            v.update(cx,|s,_|{s.running=None;s.books.pop();});
             w.click("vine",cx);
             w.click("queue-open",cx);
             w.render_frame(cx);

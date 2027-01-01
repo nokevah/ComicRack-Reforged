@@ -498,7 +498,7 @@ impl Library {
             .gap_1()
             .items_center()
             .child(title("Your File", 13., p.accent))
-            .child(cover(self.images[i].clone()));
+            .child(cover(self.cover_image(i)));
         let mut preview = col().gap_1().items_center().w(px(155.)).child(title(
             if iss.is_object() {
                 format!("Issue #{}", text(iss, "issue_number"))

@@ -6,13 +6,17 @@ You can do all of this offline. Start with **copies** of your comics so you can 
 
 ## Give Reforged a home
 
-[Download ComicRack Reforged for Windows x64](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.0/ComicRack-Reforged-0.7.0-windows-x64.zip)
+[Download ComicRack Reforged for Windows x64](https://github.com/nokevah/ComicRack-Reforged/releases/download/v0.7.2/ComicRack-Reforged-0.7.2-windows-x64.zip)
 
-The v0.7.0 preview is unsigned and runs straight from a folder. [Verify the ZIP](signing.md) before opening it. In **Downloads**, right-click the Windows ZIP, choose **Extract All…** and pick somewhere you’ll keep it, such as **Documents → ComicRack Reforged**. Open the extracted folder and double-click **reforged.exe**.
+The v0.7.2 preview is unsigned and runs straight from a folder. [Verify the ZIP](signing.md) before opening it. In **Downloads**, right-click the Windows ZIP, choose **Extract All…** and pick somewhere you’ll keep it, such as **Documents → ComicRack Reforged**. Open the extracted folder and double-click **reforged.exe**.
+
+For an upgrade, close Reforged, back up the **ReforgedData** folder and replace the packaged files in the same application folder. Keep ReforgedData in place. To roll back, close Reforged and restore both the previous application files and their matching data backup.
+
+**Automatic metadata writing is on by default.** New metadata edits and accepted live matches can update writable Inbox CBZs. Turn it off in Settings before editing if you prefer catalogue-only changes. Custom Fields and Virtual Tags stay in the catalogue.
 
 On the welcome screen, leave **Import Folder** pointing to **Inbox**. Choose **Keep Alongside CBZ**, then **Save Preferences**. That’s all you need for now.
 
-> **Why change that one setting?** If you later convert a CBR to CBZ, you’ll keep both copies. The v0.7.0 default permanently deletes the CBR after a successful conversion. Scanning and reading never require conversion.
+> **Why change that one setting?** If you later convert a CBR to CBZ, you’ll keep both copies. The v0.7.2 default permanently deletes the CBR after a successful conversion. Scanning and reading never require conversion.
 
 ## Add your first comics
 
@@ -33,7 +37,7 @@ Back in Reforged, click **Scan Import Folder** in the left sidebar. Open **All C
 <details>
 <summary>My shelf is empty after scanning</summary>
 
-Open **Manage → Import Folder** and compare the displayed path with the folder you just used. Choose **Inbox** if needed and scan again. **Refresh** reloads the catalogue. **Scan Import Folder** looks for new files.
+Open **Manage → Locations** and compare the displayed path with the folder you just used. Choose **Inbox** if needed and scan again. **Refresh** reloads the catalogue. **Scan Import Folder** looks for new files.
 
 </details>
 
